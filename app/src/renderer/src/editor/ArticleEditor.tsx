@@ -9,7 +9,7 @@ import {
   type ReactElement,
   type ReactNode
 } from 'react'
-import { Icon } from '../ui/Icon'
+import { Icon, type IconName } from '../ui/Icon'
 import { ChoiceTile, MenuItem, Popover, POPOVER_CLS, PopoverLabel } from '../ui/primitives'
 import { useEditor, EditorContent, BubbleMenu } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
@@ -21,7 +21,7 @@ import { mdToDoc, docToMd, docToTiptap, type ArticleDoc } from '@shared/markdown
 import { isHexColor } from '@shared/cards'
 import { DEFAULT_THEME, contrastText, isDarkColor, resolveEditorTheme, resolvePageBg, type ArticleTheme } from '@shared/categoryThemes'
 import { SEQ_PREFIX, motionPaletteFor } from '@shared/exportHtml'
-import { MOTION_STARTER } from '@shared/motionSvg'
+import { MOTION_PRESETS } from '@shared/motionSvg'
 import type { H1Style, H2Style, H2Num, H3Mark } from '@shared/types'
 import type { ThemeOverrides } from '@shared/themeFields'
 import { FigureImage, type FigureImageStorage } from './FigureImage'
@@ -79,6 +79,18 @@ const TEXT_COLORS: { color: string; name: string }[] = [
   { color: '#7c5cff', name: '紫' },
   { color: '#e86fa4', name: '粉' }
 ]
+
+/** 动效范式菜单图标（按范式 id 取，图标属于 UI 层不进 shared） */
+const MOTION_PRESET_ICONS: Record<(typeof MOTION_PRESETS)[number]['id'], IconName> = {
+  reveal: 'eye',
+  draw: 'pencil',
+  highlight: 'type',
+  stagger: 'sort',
+  toggle: 'layers',
+  expand: 'chevronDown',
+  carousel: 'refresh',
+  pulse: 'star'
+}
 
 /** 选区背景高亮预设（浅色系，保证黑字可读） */
 const BG_COLORS: { color: string; name: string }[] = [
@@ -298,13 +310,18 @@ const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>(functi
     el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - width - 8))}px`
     el.style.top = `${r.bottom + 4}px`
   }
-  // 工具条窄栏自适应：宽度不足时撤销/重做只留图标（ResizeObserver 现场测量）
+  // 工具条宽度自适应（ResizeObserver 现场测量）：<660 长标签收成图标（带 title 提示）保单行；<420 撤销/重做也只剩图标
   const toolbarRef = useRef<HTMLDivElement>(null)
   const [toolbarNarrow, setToolbarNarrow] = useState(false)
+  const [toolbarCompact, setToolbarCompact] = useState(false)
   useEffect(() => {
     const el = toolbarRef.current
     if (!el) return
-    const ro = new ResizeObserver(() => setToolbarNarrow(el.clientWidth < 420))
+    const ro = new ResizeObserver(() => {
+      const w = el.clientWidth
+      setToolbarNarrow(w < 420)
+      setToolbarCompact(w < 660)
+    })
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
@@ -313,9 +330,10 @@ const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>(functi
   // 选区「分析」菜单（AI 审阅 / 拆解这段）：两个次动作收进一处，浮条不再无限加宽
   const [analysisPop, setAnalysisPop] = useState(false)
   /** 工具栏排版弹层：body 正文（字号/排列）/ heading 标题（字号/排列/装饰版式/序号/前缀） */
-  /** 工具栏弹层互斥：同一时刻只开一个（accent/bg/body/heading） */
-  const [toolPop, setToolPop] = useState<'accent' | 'bg' | 'body' | 'heading' | null>(null)
-  const togglePop = (k: 'accent' | 'bg' | 'body' | 'heading'): void => setToolPop((prev) => (prev === k ? null : k))
+  /** 工具栏弹层互斥：同一时刻只开一个（accent/bg/body/heading/motion） */
+  const [toolPop, setToolPop] = useState<'accent' | 'bg' | 'body' | 'heading' | 'motion' | null>(null)
+  const togglePop = (k: 'accent' | 'bg' | 'body' | 'heading' | 'motion'): void =>
+    setToolPop((prev) => (prev === k ? null : k))
 
   const editor = useEditor({
     extensions: [
@@ -535,7 +553,8 @@ const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>(functi
           title="在光标处插入本地图片"
           className="rounded px-2 py-0.5 text-ink-dim hover:bg-panel-3 hover:text-ink"
         >
-          <Icon name="image" size={12} className="mr-1.5" />插入图片
+          <Icon name="image" size={12} className={toolbarCompact ? '' : 'mr-1.5'} />
+          {toolbarCompact ? '' : '插入图片'}
         </button>
         <input
           ref={fileInput}
@@ -548,14 +567,34 @@ const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>(functi
             e.target.value = ''
           }}
         />
-        <button
-          type="button"
-          onClick={() => editor.chain().focus().insertContent({ type: 'motion', attrs: { ...MOTION_STARTER } }).run()}
-          title="在光标处插入公众号动效块（点击揭晓起手模板，可编辑源码）"
-          className="rounded px-2 py-0.5 text-ink-dim hover:bg-panel-3 hover:text-ink"
-        >
-          <Icon name="zap" size={12} className="mr-1.5" />插入动效
-        </button>
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => togglePop('motion')}
+            title="在光标处插入公众号动效块（选类型，插入后可改文字或源码）"
+            className="rounded px-2 py-0.5 text-ink-dim hover:bg-panel-3 hover:text-ink"
+          >
+            <Icon name="zap" size={12} className={toolbarCompact ? '' : 'mr-1.5'} />
+            {toolbarCompact ? '' : '插入动效'}
+          </button>
+          {toolPop === 'motion' && (
+            <div ref={fixPanel(128)} className={`fixed z-50 w-32 p-2 ${POPOVER_CLS}`}>
+              {MOTION_PRESETS.map((p) => (
+                <MenuItem
+                  key={p.id}
+                  icon={MOTION_PRESET_ICONS[p.id]}
+                  title={p.desc}
+                  onClick={() => {
+                    editor.chain().focus().insertContent({ type: 'motion', attrs: { ...p.attrs } }).run()
+                    setToolPop(null)
+                  }}
+                >
+                  {p.name}
+                </MenuItem>
+              ))}
+            </div>
+          )}
+        </div>
         {/* 强调色快速换色 */}
         <div className="relative">
           <button
@@ -568,7 +607,7 @@ const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>(functi
               className="inline-block h-3 w-3 rounded-full border border-panel-3"
               style={{ background: accent && isHexColor(accent) ? accent : '#0d9488' }}
             />
-            强调色
+            {toolbarCompact ? '' : '强调色'}
           </button>
           {toolPop === 'accent' && (
             <div ref={fixPanel(224)} className={`fixed z-50 w-56 p-2 ${POPOVER_CLS}`}>
@@ -630,7 +669,7 @@ const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>(functi
                   className="inline-block h-3 w-3 rounded-full border border-panel-3"
                   style={{ background: effBg ?? 'transparent' }}
                 />
-                背景
+                {toolbarCompact ? '' : '背景'}
               </button>
               {toolPop === 'bg' && (
                 <div ref={fixPanel(288)} className={`fixed z-50 w-72 p-2 ${POPOVER_CLS}`}>

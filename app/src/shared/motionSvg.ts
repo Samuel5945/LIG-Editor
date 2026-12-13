@@ -185,6 +185,132 @@ export const MOTION_STARTER: { body: string; viewBox: string; still: string; cap
   caption: '点击画面揭晓'
 }
 
+/** 透明热区：铺满指定区域；fill-opacity 0 也必须 pointer-events="visiblePainted" 才可点 */
+const tapArea = (id: string, x = 0, y = 0, width = 480, height = 190): string =>
+  `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="#000" fill-opacity="0" pointer-events="visiblePainted" id="${id}"/>`
+
+/** 工具栏「插入动效」范式库：每种范式都是完整的起手模板（过 scanMotion 白名单），作者替换文字即用 */
+export interface MotionPreset {
+  id: 'reveal' | 'draw' | 'highlight' | 'stagger' | 'toggle' | 'expand' | 'carousel' | 'pulse'
+  name: string
+  /** 菜单悬浮说明：一句话讲清交互方式 */
+  desc: string
+  attrs: MotionShape & { caption: string }
+}
+
+export const MOTION_PRESETS: MotionPreset[] = [
+  {
+    id: 'reveal',
+    name: '点击揭晓',
+    desc: '点一下画面才显示答案',
+    attrs: { ...MOTION_STARTER }
+  },
+  {
+    id: 'draw',
+    name: '点击描线',
+    desc: '点击后线条描出重点',
+    attrs: {
+      body:
+        '<text x="40" y="64" font-size="20" fill="{{ink}}">点一下，描出重点</text>' +
+        '<path d="M40 120 Q240 40 440 120" fill="none" stroke="{{accent}}" stroke-width="5" pathLength="100" stroke-dasharray="100 100" stroke-dashoffset="100"><animate attributeName="stroke-dashoffset" from="100" to="0" begin="go.click" dur="1.2s" fill="freeze"/></path>' +
+        tapArea('go'),
+      viewBox: '0 0 480 190',
+      still: '静态文字版：把线条指向的结论直接写出来。',
+      caption: '点击描线'
+    }
+  },
+  {
+    id: 'highlight',
+    name: '高亮划线',
+    desc: '点击后色块扫过重点句',
+    attrs: {
+      body:
+        '<rect x="36" y="72" width="0" height="32" fill="{{accent}}" fill-opacity="0.22"><animate attributeName="width" from="0" to="200" begin="go.click" dur=".7s" fill="freeze"/></rect>' +
+        '<text x="40" y="96" font-size="24" fill="{{ink}}">点击划出这句重点</text>' +
+        tapArea('go'),
+      viewBox: '0 0 480 190',
+      still: '静态文字版：把要划线的重点句直接写出来。',
+      caption: '点击高亮划线'
+    }
+  },
+  {
+    id: 'stagger',
+    name: '逐条出现',
+    desc: '点击后三条内容依次出现',
+    attrs: {
+      body:
+        '<text x="40" y="60" font-size="16" fill="{{muted}}">点一下，三条依次出现</text>' +
+        '<g visibility="hidden"><set attributeName="visibility" to="visible" begin="go.click+0.3s" fill="freeze"/><text x="40" y="98" font-size="19" fill="{{ink}}">第一条：先写最重要的一句</text></g>' +
+        '<g visibility="hidden"><set attributeName="visibility" to="visible" begin="go.click+0.65s" fill="freeze"/><text x="40" y="132" font-size="19" fill="{{ink}}">第二条：接着写支撑论据</text></g>' +
+        '<g visibility="hidden"><set attributeName="visibility" to="visible" begin="go.click+1s" fill="freeze"/><text x="40" y="166" font-size="19" fill="{{accent}}">第三条：最后落下结论</text></g>' +
+        tapArea('go'),
+      viewBox: '0 0 480 190',
+      still: '静态文字版：把三条要点写成一段话。',
+      caption: '点击逐条出现'
+    }
+  },
+  {
+    id: 'toggle',
+    name: 'A/B 切换',
+    desc: '左右点选，两组内容互斥显隐',
+    attrs: {
+      body:
+        '<g visibility="visible"><set attributeName="visibility" to="hidden" begin="selB.click" fill="freeze"/><set attributeName="visibility" to="visible" begin="selA.click" fill="freeze"/><text x="40" y="86" font-size="22" fill="{{ink}}">甲版：把要对照的说法写这里</text><text x="40" y="124" font-size="14" fill="{{muted}}">点右半切换乙版</text></g>' +
+        '<g visibility="hidden"><set attributeName="visibility" to="visible" begin="selB.click" fill="freeze"/><set attributeName="visibility" to="hidden" begin="selA.click" fill="freeze"/><text x="40" y="86" font-size="22" fill="{{accent}}">乙版：换一种说法写这里</text><text x="40" y="124" font-size="14" fill="{{muted}}">点左半切回甲版</text></g>' +
+        tapArea('selA', 0, 0, 240, 190) +
+        tapArea('selB', 240, 0, 240, 190),
+      viewBox: '0 0 480 190',
+      still: '静态文字版：两版对照的结论合成一句话写在这里。',
+      caption: '点左 / 点右切换两版'
+    }
+  },
+  {
+    id: 'expand',
+    name: '点击展开',
+    desc: '画布长高，展开隐藏要点',
+    attrs: {
+      body:
+        '<animate attributeName="height" from="58" to="187" begin="go.click" dur=".38s" fill="freeze"/>' +
+        '<text x="20" y="36" font-size="16" font-weight="bold" fill="{{ink}}">点我展开完整要点</text>' +
+        '<text x="20" y="86" font-size="14" fill="{{accent}}">要点一：展开后第一句写这里。</text>' +
+        '<text x="20" y="120" font-size="14" fill="{{ink}}">要点二：这次是真实长高，后文下移。</text>' +
+        '<text x="20" y="154" font-size="14" fill="{{muted}}">要点三：坐标按手机宽容器设计。</text>' +
+        tapArea('go', 0, 0, 480, 58),
+      viewBox: '0 0 480 190',
+      height: 58,
+      still: '静态文字版：把展开后的要点写成一段话。',
+      caption: '点击展开完整要点'
+    }
+  },
+  {
+    id: 'carousel',
+    name: '自动轮播',
+    desc: '三帧自动循环，无需点击',
+    attrs: {
+      body:
+        '<g opacity="1"><animate attributeName="opacity" values="1;0;0;1" keyTimes="0;0.33;0.66;1" calcMode="discrete" dur="6s" repeatCount="indefinite"/><text x="40" y="86" font-size="26" fill="{{ink}}">第一帧</text><text x="40" y="124" font-size="14" fill="{{muted}}">每 2 秒自动换一帧</text></g>' +
+        '<g opacity="0"><animate attributeName="opacity" values="0;1;0;0" keyTimes="0;0.33;0.66;1" calcMode="discrete" dur="6s" repeatCount="indefinite"/><text x="40" y="86" font-size="26" fill="{{ink}}">第二帧</text><text x="40" y="124" font-size="14" fill="{{muted}}">换成第二个词或短句</text></g>' +
+        '<g opacity="0"><animate attributeName="opacity" values="0;0;1;0" keyTimes="0;0.33;0.66;1" calcMode="discrete" dur="6s" repeatCount="indefinite"/><text x="40" y="86" font-size="26" fill="{{ink}}">第三帧</text><text x="40" y="124" font-size="14" fill="{{muted}}">三帧轮完回到第一帧</text></g>',
+      viewBox: '0 0 480 190',
+      still: '静态文字版：把三帧想传达的信息写成一句话。',
+      caption: '自动轮播（读者无需操作）'
+    }
+  },
+  {
+    id: 'pulse',
+    name: '自动呼吸',
+    desc: '强调点自动脉冲，无需点击',
+    attrs: {
+      body:
+        '<circle cx="40" cy="95" r="9" fill="{{accent}}"><animate attributeName="r" values="9;14;9" dur="2.4s" repeatCount="indefinite"/></circle>' +
+        '<text x="66" y="102" font-size="20" fill="{{ink}}">自动脉冲，吸引注意的一句话</text>',
+      viewBox: '0 0 480 190',
+      still: '静态文字版：把要强调的那句话写出来。',
+      caption: '自动呼吸强调（读者无需操作）'
+    }
+  }
+]
+
 /** 校验 markdown 解析出的原始 JSON 是否构成合法动效块；非法返回 null（调用方按段落保留原文）。
  *  可选字段容忍 null：tiptap getJSON 会把未设的可选 attr 输出为 null */
 export function parseMotionAttrs(raw: unknown): { body: string; viewBox: string; still: string; caption: string; height?: number } | null {
@@ -206,6 +332,40 @@ export function parseMotionAttrs(raw: unknown): { body: string; viewBox: string;
 /** 调色板令牌替换（{{accent}}/{{ink}}/{{bg}}/{{muted}}）；未知令牌留给 scanMotion 报错 */
 export function substituteMotionTokens(body: string, palette: MotionPalette): string {
   return body.replace(TOKEN_RE, (_, key: string) => palette[key as keyof Omit<MotionPalette, 'fontFamily'>])
+}
+
+/** 文字内容实体解码（只解 scanner 允许的命名实体；数值实体原样留，保证往返稳定） */
+function unescapeMotionText(s: string): string {
+  return s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+}
+
+/** 文字内容实体转义：& 只转非实体形式，< > 必转（scanMotion 会拒未转义的裸字符） */
+function escapeMotionText(s: string): string {
+  return s
+    .replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+/** 抽取 body 里全部 <text> 的文字内容（编辑器的「文字」模式用）：顺序与文档一致 */
+export function extractMotionTexts(body: string): string[] {
+  const out: string[] = []
+  for (const m of body.matchAll(/<text\b[^>]*>([^<]*)<\/text>/g)) out.push(unescapeMotionText(m[1]))
+  return out
+}
+
+/** 按顺序替换 <text> 文字内容（自动转义）；texts 少于占位时，多余的原样保留 */
+export function replaceMotionTexts(body: string, texts: string[]): string {
+  let i = 0
+  return body.replace(/(<text\b[^>]*>)([^<]*)(<\/text>)/g, (whole, open: string, _old: string, close: string) => {
+    if (i >= texts.length) return whole
+    return open + escapeMotionText(texts[i++]) + close
+  })
 }
 
 /**

@@ -4,7 +4,10 @@ import {
   namespaceMotionIds,
   parseMotionAttrs,
   scanMotion,
+  extractMotionTexts,
+  replaceMotionTexts,
   substituteMotionTokens,
+  MOTION_PRESETS,
   MOTION_STARTER,
   type MotionPalette
 } from '../motionSvg'
@@ -240,5 +243,92 @@ describe('AI 手册范式与起手模板可过校验', () => {
     const body =
       '<path d="M40 120 Q240 40 440 120" fill="none" stroke="{{accent}}" stroke-width="5" pathLength="100" stroke-dasharray="100 100" stroke-dashoffset="100"><animate attributeName="stroke-dashoffset" from="100" to="0" begin="go.click" dur="1.2s" fill="freeze"/></path>' + TAP('go')
     expect(scanMotion(substituteMotionTokens(body, PALETTE)).error).toBeNull()
+  })
+})
+
+describe('工具栏范式库', () => {
+  it.each(MOTION_PRESETS.map((p) => [p.id, p] as const))('%s 可过白名单并组装', (_id, p) => {
+    const r = scanMotion(substituteMotionTokens(p.attrs.body, PALETTE))
+    expect(r.error).toBeNull()
+    expect(p.attrs.still.trim()).not.toBe('')
+    expect(motionToSvg(p.attrs, OPTS)).toContain('<svg')
+  })
+
+  it('每个范式都有菜单名与说明', () => {
+    for (const p of MOTION_PRESETS) {
+      expect(p.name.trim()).not.toBe('')
+      expect(p.desc.trim()).not.toBe('')
+    }
+  })
+
+  it('expand 范式是 height 模式：固定高画布 + 高度动画，无 viewBox', () => {
+    const p = MOTION_PRESETS.find((x) => x.id === 'expand')!
+    expect(p.attrs.height).toBe(58)
+    const svg = motionToSvg(p.attrs, OPTS)!
+    expect(svg).toContain('height="58"')
+    expect(svg).not.toContain('viewBox')
+    expect(svg).toContain('attributeName="height"')
+  })
+
+  it('点击类范式的热区 id 各自成立（导出自带命名空间）', () => {
+    const idsOf = (id: string): string[] =>
+      scanMotion(substituteMotionTokens(MOTION_PRESETS.find((p) => p.id === id)!.attrs.body, PALETTE)).ids
+    expect(idsOf('reveal')).toEqual(['go'])
+    expect(idsOf('toggle')).toEqual(['selA', 'selB'])
+    expect(idsOf('carousel')).toEqual([])
+    expect(idsOf('draw')).toEqual(['go'])
+    expect(idsOf('expand')).toEqual(['go'])
+    expect(idsOf('highlight')).toEqual(['go'])
+    expect(idsOf('stagger')).toEqual(['go'])
+    expect(idsOf('pulse')).toEqual([])
+  })
+
+  it('逐条出现的三条各带递增 begin 偏移', () => {
+    const p = MOTION_PRESETS.find((x) => x.id === 'stagger')!
+    expect(p.attrs.body).toContain('begin="go.click+0.3s"')
+    expect(p.attrs.body).toContain('begin="go.click+0.65s"')
+    expect(p.attrs.body).toContain('begin="go.click+1s"')
+  })
+
+  it('菜单末项是自动类动效（底部不出现「点击*」指令式名称）', () => {
+    const last = MOTION_PRESETS[MOTION_PRESETS.length - 1]
+    expect(['carousel', 'pulse']).toContain(last.id)
+  })
+})
+
+describe('文字模式（extract / replace）', () => {
+  it('抽取范式里的全部文字，顺序与文档一致', () => {
+    expect(extractMotionTexts(MOTION_STARTER.body)).toEqual(['点击画面揭晓答案', '在这里写揭晓的内容'])
+    expect(extractMotionTexts(MOTION_PRESETS.find((p) => p.id === 'stagger')!.attrs.body)).toEqual([
+      '点一下，三条依次出现',
+      '第一条：先写最重要的一句',
+      '第二条：接着写支撑论据',
+      '第三条：最后落下结论'
+    ])
+  })
+
+  it.each(MOTION_PRESETS.map((p) => [p.id, p] as const))('%s：整体改写文字后仍过扫描且可无损抽回', (_id, p) => {
+    const next = extractMotionTexts(p.attrs.body).map((t) => `${t}（改）`)
+    const body = replaceMotionTexts(p.attrs.body, next)
+    expect(scanMotion(substituteMotionTokens(body, PALETTE)).error).toBeNull()
+    expect(extractMotionTexts(body)).toEqual(next)
+    expect(motionToSvg({ ...p.attrs, body }, OPTS)).toContain('<svg')
+  })
+
+  it('特殊字符自动转义并可过扫描，实体往返无损', () => {
+    const body = '<text x="1" y="1">旧文案</text>'
+    const out = replaceMotionTexts(body, ['A & B < C > D'])
+    expect(out).toContain('A &amp; B &lt; C &gt; D')
+    expect(scanMotion(out).error).toBeNull()
+    expect(extractMotionTexts(out)).toEqual(['A & B < C > D'])
+
+    const ent = '<text x="1" y="1">A &amp; B</text>'
+    expect(extractMotionTexts(ent)).toEqual(['A & B'])
+    expect(replaceMotionTexts(ent, ['A & B'])).toBe('<text x="1" y="1">A &amp; B</text>')
+  })
+
+  it('输入少于占位时多余文字保留原样', () => {
+    const body = '<text x="1" y="1">甲</text><text x="1" y="2">乙</text>'
+    expect(extractMotionTexts(replaceMotionTexts(body, ['只改一']))).toEqual(['只改一', '乙'])
   })
 })
