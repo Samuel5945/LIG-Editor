@@ -14,7 +14,7 @@ import { classifyModels, estimateTokens, modelCapability } from '@shared/modelCa
 import { broadcast } from './ipc'
 import { getLlmSettings, getTextProvider, saveProviderModels } from './settingsStore'
 import { anthropicChatComplete, anthropicChatStart, anthropicTestProvider } from './llmAnthropic'
-import { apiUserAgent, friendlyHttpError } from './apiUa'
+import { apiUserAgent, friendlyHttpError, isLocalGateway, missingTextConfigReason } from './apiUa'
 
 /**
  * 主进程 LLM 代理：按供应商协议分发（OpenAI 兼容 /chat/completions 或 Anthropic 兼容 /messages）
@@ -37,6 +37,7 @@ function authHeaders(apiKey: string): Record<string, string> {
   if (apiKey) h.Authorization = `Bearer ${apiKey}`
   return h
 }
+
 
 /**
  * 从响应体提取回复文本。兼容三种形态：
@@ -184,6 +185,14 @@ async function compactMessages(provider: ProviderConfig, messages: ChatMessage[]
 
 /** 试连：发一条最小 chat 请求（比 /models 更能证明 Key/模型可用） */
 export async function testProvider(provider: ProviderConfig): Promise<LlmTestResult> {
+  // 先做配置体检：Key 为空或文本模型为空时不发请求，直接告诉用户差哪一步
+  // （基元律动等种子只预置了生图模型，textModel 为空时直接测试必失败，曾让首启用户卡在「连接失败」）
+  if (!provider.apiKey?.trim() && !isLocalGateway(provider.baseUrl)) {
+    return { ok: false, message: '还没填 API Key：先粘贴 Key 再点「测试连接」' }
+  }
+  if (!provider.textModel?.trim()) {
+    return { ok: false, message: '还没选文本模型：先点「刷新模型列表」，再从下拉里选一个（或直接填写模型名），然后点「测试连接」' }
+  }
   if (provider.api === 'anthropic-messages') return anthropicTestProvider(provider)
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), 30_000)
@@ -312,7 +321,8 @@ export async function refreshAllProviderModels(): Promise<void> {
 /** 非流式对话（M8 能力核用）：直接返回全文，不走 IPC 广播 */
 export async function chatComplete(messages: ChatMessage[], timeoutMs = 300_000): Promise<string> {
   const provider = getTextProvider()
-  if (!provider) throw new Error('未配置模型供应商，请先在「模型接入」中设置')
+  const missing = missingTextConfigReason(provider)
+  if (missing || !provider) throw new Error(missing ?? '还没有接入模型供应商：点击右上角「模型接入」选择供应商并填入 API Key 后再试')
   const send = await compactMessages(provider, messages)
   if (provider.api === 'anthropic-messages') return anthropicChatComplete(provider, send, timeoutMs)
   const res = await net.fetch(chatUrl(provider.baseUrl), {
@@ -337,7 +347,10 @@ export async function chatStart(
 ): Promise<void> {
   let provider = getTextProvider()
   if (!provider) {
-    broadcast('llm:done', { requestId, error: '未配置模型供应商，请先在「模型接入」中设置' })
+    broadcast('llm:done', {
+      requestId,
+      error: '还没有接入模型供应商：点击右上角「模型接入」选择供应商并填入 API Key 后再试'
+    })
     return
   }
   // 会话级覆盖：指定供应商必须存在且已填 Key，否则静默回退全局默认（renderer 选择器只列合法项，这里是防御）
@@ -346,6 +359,12 @@ export async function chatStart(
       ? getLlmSettings().providers.find((p) => p.id === options.providerId && p.apiKey)
       : undefined
   if (override) provider = { ...override, textModel: options?.modelId || override.textModel }
+  // 配置体检：空 Key / 空模型直接给出可照做的提示（而不是发请求后把 401/400 原文甩给用户）
+  const missing = missingTextConfigReason(provider)
+  if (missing) {
+    broadcast('llm:done', { requestId, error: missing })
+    return
+  }
 
   const ctrl = new AbortController()
   activeRequests.set(requestId, ctrl)

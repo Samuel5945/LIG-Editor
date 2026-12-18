@@ -102,7 +102,10 @@ const MAIN_STEPS: DriveStep[] = [
       description: '去左栏新建第一个工程吧！首次使用建议先确认模型可用：',
       showButtons: ['next'],
       doneBtnText: '完成',
-      onPopoverRender: (popover: PopoverDOM) => injectEntryButtons(popover)
+      onPopoverRender: (popover: PopoverDOM) => {
+        reachedEnd = true
+        injectEntryButtons(popover)
+      }
     }
   }
 ]
@@ -130,6 +133,8 @@ function injectEntryButtons(popover: PopoverDOM): void {
 }
 
 let mainDriver: Driver | null = null
+/** 本次主 Tour 是否走到了最后一步：中途 Esc/点关闭不算已读，下次启动还会弹出（避免误关后永远看不到） */
+let reachedEnd = false
 
 /** 主 Tour 收尾：destroy（触发 onDestroyed 记已读）并复位防重入 */
 function endMainTour(): void {
@@ -139,7 +144,8 @@ function endMainTour(): void {
 
 function handleDestroyed(): void {
   tourActive = false
-  markTourDone()
+  // 只有走到结束页（看到「配置模型 / 了解 MCP」入口）才记已读；中途误关下次还会引导
+  if (reachedEnd) markTourDone()
 }
 
 /** 轮询等待元素出现（弹窗内容多为异步加载），超时放弃不阻塞用户 */
@@ -201,6 +207,7 @@ function startSubTour(kind: 'settings' | 'mcp'): void {
 export function startTour(opts: TourHandlers): void {
   if (tourActive) return
   tourActive = true
+  reachedEnd = false
   handlers = opts
   mainDriver = driver({
     ...COMMON_CONFIG,

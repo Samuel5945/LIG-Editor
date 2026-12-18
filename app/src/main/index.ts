@@ -8,6 +8,7 @@ import { getAppPaths } from './paths'
 import { startBridge, stopBridge } from './bridge'
 import { seedBundledSkills } from './skillStore'
 import { migrateWorkspaceLayout } from './projectStore'
+import { seedDemoProject } from './demoSeed'
 import { migrateSafeStorageKey } from './oscryptMigrate'
 import { ensureThemeCategoryDirs, seedBundledThemes } from './themeStore'
 
@@ -98,6 +99,7 @@ app.whenReady().then(() => {
   migrateSafeStorageKey() // 改名首启：搬旧 userData 的 safeStorage 密钥，历史密文（API Key/公众号密钥）才能解开；须在任何 safeStorage 调用前
   seedBundledSkills() // 预装 Skill 铺入 <root>/skills（已存在不覆盖）；GUI 与无头模式都需要
   migrateWorkspaceLayout() // 一次性：历史平铺工程挪入「未分类」，分类目录内工程补齐 meta.category
+  seedDemoProject() // 新装用户空工作区铺入随包示例工程（只一次；已有工程则跳过）
   seedBundledThemes() // 预装排版主题合入 settings/customThemes.json（版本戳记账，用户删过不复活）；须在下面的分类目录自愈前跑
   ensureThemeCategoryDirs() // 自愈：自定义主题对应的分类目录缺失时补建（历史误删空目录的恢复）
   if (MCP_MODE) {

@@ -25,6 +25,9 @@ extraResources:
   # 预装排版主题：首启由 themeStore.seedBundledThemes 合入 settings/customThemes.json
   - from: resources/themes
     to: themes
+  # 随包示例工程：新装用户空工作区首启铺到 workspace/示例/（见 main/demoSeed.ts，只铺一次）
+  - from: resources/demo-project
+    to: demo-project
 asarUnpack:
   - "**/node_modules/sharp/**"
   - "**/node_modules/@img/**"

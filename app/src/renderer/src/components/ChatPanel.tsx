@@ -210,6 +210,8 @@ interface ChatPanelProps {
   /** 挂载的 Skill 全文（App 持有） */
   skill: string | null
   onToast: (msg: string) => void
+  /** 打开「模型接入 / 设置」弹窗：对话报配置类错误（没填 Key / 没选模型 / 鉴权失败）时给一键去配置的入口 */
+  onOpenSettings?: () => void
   /** 对话安装 Skill 成功后通知 App 重拉挂载列表 */
   onSkillsChanged: () => void
   /** AI 生成整套主题入库（save_theme_preset 成功）后通知 App 重拉自定义主题列表，主题库即时生效 */
@@ -257,6 +259,7 @@ export default function ChatPanel({
   format,
   skill,
   onToast,
+  onOpenSettings,
   onSkillsChanged,
   onCustomThemesChanged,
   onApplyAccent,
@@ -1235,7 +1238,22 @@ export default function ChatPanel({
             <Icon name="chevronRight" size={11} />
           </button>
         )}
-        {error && <p className="mt-1 break-all text-st-bad"><Icon name="xCircle" size={12} className="mr-1" />{error}</p>}
+        {error && (
+          <p className="mt-1 break-all text-st-bad">
+            <Icon name="xCircle" size={12} className="mr-1" />
+            {error}
+            {onOpenSettings && /API Key|模型接入|模型列表|鉴权|HTTP 401|HTTP 403/.test(error) && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="ml-1.5 inline-flex items-center gap-0.5 rounded border border-accent/40 bg-accent/10 px-1.5 py-0.5 align-middle text-[11px] font-semibold text-accent hover:bg-accent/20"
+              >
+                去模型接入
+                <Icon name="chevronRight" size={10} />
+              </button>
+            )}
+          </p>
+        )}
         {searching && <p className="mt-1 text-ink-dim"><Icon name="globe" size={12} className="mr-1" />联网搜索中…</p>}
       </div>
 

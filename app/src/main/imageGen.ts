@@ -4,7 +4,7 @@ import { isSenseNovaProvider } from '@shared/providerSites'
 import { ratioToSenseNovaSize } from '@shared/imageRatio'
 import { mergeAbortSignals } from '@shared/abort'
 import { getImageProvider } from './settingsStore'
-import { apiUserAgent } from './apiUa'
+import { apiUserAgent, isLocalGateway } from './apiUa'
 
 /**
  * AI 生图（M6 管线一）：返回 PNG/JPEG 的 base64（不落盘，预览确认后经 project:saveAsset 入 assets/）
@@ -26,8 +26,11 @@ export async function generateImage(
   external?: AbortSignal
 ): Promise<string> {
   const provider = getImageProvider()
-  if (!provider) throw new Error('未配置图像供应商，请先在「模型接入」中设置')
-  if (!provider.imageModel) throw new Error(`供应商「${provider.name}」未填图像模型`)
+  if (!provider) throw new Error('还没有接入图像供应商：点击右上角「模型接入」选择供应商并填入 API Key 后再试')
+  if (!provider.apiKey?.trim() && !isLocalGateway(provider.baseUrl)) {
+    throw new Error(`还没有填写「${provider.name}」的 API Key：点击右上角「模型接入」→ 选中该供应商 → 粘贴 Key 并点「测试连接」，通过后再生成配图`)
+  }
+  if (!provider.imageModel) throw new Error(`「${provider.name}」还没有图像模型：点击右上角「模型接入」→ 该供应商 →「刷新模型列表」后从下拉里选一个图像模型`)
   if (opts.reference?.trim()) {
     // 图生图按供应商走各自契约：商汤走 /images/edits（images[].image_url），
     // APIMart 走 /images/generations 的 image_urls（qwen-image / nano-banana 等）。

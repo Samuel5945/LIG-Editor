@@ -442,12 +442,6 @@ export default function SettingsDialog({ onClose, appearance, onOpenIntegration 
                           {pinned ? '' : ''}
                         </span>
                         <span className="truncate">{p.name}</span>
-                        {settings.textProviderId === p.id && (
-                          <span className="ml-1 shrink-0 rounded bg-panel-3 px-1 text-[10px] text-accent">文本</span>
-                        )}
-                        {settings.imageProviderId === p.id && (
-                          <span className="ml-1 shrink-0 rounded bg-panel-3 px-1 text-[10px] text-accent">生图</span>
-                        )}
                       </button>
                     </div>
                   )

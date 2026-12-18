@@ -1,0 +1,16 @@
+{
+  "name": "示例工程：自媒体推广实操清单",
+  "status": "ready",
+  "titles": [],
+  "cover": {
+    "main": "assets/cover-235.png",
+    "square": "assets/cover-11.png",
+    "template": "aurora"
+  },
+  "format": "article",
+  "category": "示例",
+  "bodyFontSize": 16,
+  "h2Style": "plain",
+  "created_at": "2026-09-29T04:39:02.864Z",
+  "updated_at": "2026-12-18T00:00:00.000Z"
+}

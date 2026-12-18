@@ -126,13 +126,21 @@ export default function App(): JSX.Element {
   // 向导深链跳步（工作树/对话/审阅定位等）：ts 变化即生效（仿 reviewRequest 模式）
   const [stepRequest, setStepRequest] = useState<{ id: WizardStepId; ts: number } | null>(null)
   // 分栏：拖拽调宽 + 可折叠，偏好本地记忆
+  // 右栏默认锁最小宽（260）：把宽度让给中栏，导出预览等左右分屏布局才放得下。
+  // 读取键带 v2：旧版默认值 320 的缓存值不再沿用，已有安装也落到新的最小宽默认。
+  const PANE_LEFT_DEFAULT = 240
+  const PANE_LEFT_MIN = 180
+  const PANE_LEFT_MAX = 420
+  const PANE_RIGHT_DEFAULT = 260
+  const PANE_RIGHT_MIN = 260
+  const PANE_RIGHT_MAX = 640
   const [leftW, setLeftW] = useState(() => {
     const v = Number(localStorage.getItem('lig-pane-left-w'))
-    return Number.isFinite(v) && v > 0 ? Math.min(Math.max(v, 180), 420) : 240
+    return Number.isFinite(v) && v > 0 ? Math.min(Math.max(v, PANE_LEFT_MIN), PANE_LEFT_MAX) : PANE_LEFT_DEFAULT
   })
   const [rightW, setRightW] = useState(() => {
-    const v = Number(localStorage.getItem('lig-pane-right-w'))
-    return Number.isFinite(v) && v > 0 ? Math.min(Math.max(v, 260), 640) : 320
+    const v = Number(localStorage.getItem('lig-pane-right-w2'))
+    return Number.isFinite(v) && v > 0 ? Math.min(Math.max(v, PANE_RIGHT_MIN), PANE_RIGHT_MAX) : PANE_RIGHT_DEFAULT
   })
   const [leftCollapsed, setLeftCollapsed] = useState(() => localStorage.getItem('lig-pane-left-collapsed') === '1')
   /** 封面墙让位给创作向导的开关（无工程时默认显示封面墙，主 PRD §7.13） */
@@ -862,8 +870,8 @@ export default function App(): JSX.Element {
         e.preventDefault()
         const startX = e.clientX
         const startW = which === 'left' ? leftW : rightW
-        const min = which === 'left' ? 180 : 260
-        const max = which === 'left' ? 420 : 640
+        const min = which === 'left' ? PANE_LEFT_MIN : PANE_RIGHT_MIN
+        const max = which === 'left' ? PANE_LEFT_MAX : PANE_RIGHT_MAX
         let cur = startW
         const onMove = (ev: PointerEvent) => {
           cur = Math.min(Math.max(startW + (which === 'left' ? ev.clientX - startX : startX - ev.clientX), min), max)
@@ -872,7 +880,7 @@ export default function App(): JSX.Element {
         const onUp = () => {
           window.removeEventListener('pointermove', onMove)
           window.removeEventListener('pointerup', onUp)
-          localStorage.setItem(which === 'left' ? 'lig-pane-left-w' : 'lig-pane-right-w', String(cur))
+          localStorage.setItem(which === 'left' ? 'lig-pane-left-w' : 'lig-pane-right-w2', String(cur))
         }
         window.addEventListener('pointermove', onMove)
         window.addEventListener('pointerup', onUp)
@@ -1662,6 +1670,7 @@ export default function App(): JSX.Element {
               format={meta?.format ?? null}
               skill={skillContent}
               onToast={setToast}
+              onOpenSettings={() => setShowSettings(true)}
               onSkillsChanged={refreshSkills}
               onCustomThemesChanged={() => {
                 void reloadThemes()
