@@ -8,10 +8,24 @@ import { extractJsonArray } from './llmText'
  */
 
 export type CardFormat = 'wechat' | 'xhs'
+export type CardKind = 'standard' | 'steps' | 'quote' | 'data'
+
+export const CARD_KIND_LABEL: Record<CardKind, string> = {
+  standard: '要点卡',
+  steps: '步骤卡',
+  quote: '金句卡',
+  data: '数据卡'
+}
+
+const CARD_KINDS: CardKind[] = ['standard', 'steps', 'quote', 'data']
+const cardKind = (value: unknown): CardKind | undefined =>
+  typeof value === 'string' && CARD_KINDS.includes(value as CardKind) && value !== 'standard' ? (value as CardKind) : undefined
 
 export interface CardItem {
   /** 封面角标文案（仅封面卡生效）；空 = 平台默认文案 */
   tag?: string
+  /** 内容卡型：缺省 standard 要点 / steps 步骤 / quote 金句 / data 数据；封面固定封面版式 */
+  kind?: CardKind
   /** 卡片主标题（封面卡为大标题） */
   title: string
   /** 正文要点，\n 分行，支持 **加粗** */
@@ -64,6 +78,7 @@ export function parseCardItems(text: string): CardItem[] | null {
   const cards = arr
     .map((raw) => ({
       tag: typeof raw.tag === 'string' ? raw.tag.trim() : '',
+      kind: cardKind(raw.kind),
       title: typeof raw.title === 'string' ? raw.title.trim() : '',
       body: typeof raw.body === 'string' ? raw.body.trim() : '',
       bgPrompt: typeof raw.bgPrompt === 'string' ? raw.bgPrompt.trim() : '',
@@ -77,7 +92,7 @@ export function parseCardItems(text: string): CardItem[] | null {
 /** 卡片组 → 喂给模型的精简 JSON（只留文案字段，bgImage/png 是本地产物不外传） */
 export function cardsPlainText(cards: CardItem[]): string {
   return JSON.stringify(
-    cards.map(({ tag, title, body, bgPrompt }) => ({ tag: tag ?? '', title, body, bgPrompt })),
+    cards.map(({ tag, kind, title, body, bgPrompt }) => ({ tag: tag ?? '', kind: kind ?? 'standard', title, body, bgPrompt })),
     null,
     2
   )
@@ -98,6 +113,7 @@ export function normalizeDeck(raw: Partial<CardDeck>): CardDeck | null {
     caption: str(raw.caption) || undefined,
     cards: raw.cards.map((c) => ({
       tag: str(c?.tag),
+      kind: cardKind(c?.kind),
       title: str(c?.title),
       body: str(c?.body),
       bgPrompt: str(c?.bgPrompt),
@@ -234,12 +250,17 @@ export function cardHtml(card: CardItem, opts: CardHtmlOptions): string {
   const lines = bodyLines(card.body)
   const title = esc(card.title)
   const tag = esc(card.tag ?? '')
-  const numbered = Boolean(card.numbered) && !cover
+  const kind = card.kind ?? 'standard'
+  const numbered = (Boolean(card.numbered) || kind === 'steps') && !cover
   const pageNo = `${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`
   const inner =
-    format === 'wechat'
-      ? wechatInner(title, lines, cover, pageNo, dark, tag, scale, accent, numbered)
-      : xhsInner(title, lines, cover, dark, tag, scale, accent, numbered)
+    !cover && kind === 'quote'
+      ? quoteInner(title, lines, pageNo, format, dark, scale, accent)
+      : !cover && kind === 'data'
+        ? dataInner(title, lines, pageNo, format, dark, scale, accent)
+        : format === 'wechat'
+          ? wechatInner(title, lines, cover, pageNo, dark, tag, scale, accent, numbered)
+          : xhsInner(title, lines, cover, dark, tag, scale, accent, numbered)
   // 加粗词上强调色：重点词从正文里跳出来
   const boldColor =
     accent || (format === 'wechat' ? (dark ? '#d9ab5f' : '#b0803c') : dark ? '#ff5c85' : '#ff2e63')
@@ -284,7 +305,7 @@ export function cardHtml(card: CardItem, opts: CardHtmlOptions): string {
 <body>
 ${bgSrc ? `<img class="bg" src="${esc(bgSrc)}"${bgStyle}>` : ''}
 ${bgSrc ? '<div class="veil"></div>' : ''}
-<div class="stage">
+<div class="stage" data-kind="${cover ? 'cover' : kind}">
 ${inner}
 </div>
 <script>
@@ -435,6 +456,66 @@ function xhsInner(
     </h2>
     <div style="width: 88px; height: 8px; border-radius: 4px; background: ${c.bar}; margin-bottom: 48px;"></div>
     ${lines.map((l, k) => `<p style="font-size:${fz(42)}px; line-height: 1.9; color: ${c.body}; margin-bottom: 24px;">${num(k)}${l}</p>`).join('\n  ')}
+  </div>
+</div>`
+}
+
+/** 金句卡：缩小题名、放大正文，用引用符号建立与要点卡不同的阅读节奏。 */
+function quoteInner(
+  title: string,
+  lines: string[],
+  pageNo: string,
+  format: CardFormat,
+  dark: boolean,
+  scale: number,
+  accent: string
+): string {
+  const fz = (n: number): number => Math.round((n * scale) / 100)
+  const c =
+    format === 'wechat'
+      ? { title: dark ? '#c9b98f' : '#a4936f', body: dark ? '#f4efe4' : '#26221c', line: dark ? '#5a5342' : '#d9cfba', accent: accent || '#b0803c' }
+      : { title: dark ? '#b3a8a0' : '#8a7a70', body: dark ? '#f6f1ec' : '#2b2320', line: dark ? '#514553' : '#eadde0', accent: accent || '#ff2e63' }
+  const frame =
+    format === 'wechat'
+      ? `margin: 56px; padding: 72px 100px; border-top: 1px solid ${c.line}; border-bottom: 1px solid ${c.line};`
+      : `margin: 64px; padding: 80px 88px; border-radius: 48px; background: ${dark ? 'rgba(30,27,34,.88)' : 'rgba(255,255,255,.92)'}; box-shadow: 0 32px 80px rgba(160,110,90,.2);`
+  return `<div style="${frame} flex: 1; display: flex; flex-direction: column; position: relative; overflow: hidden;">
+  <div style="display: flex; align-items: center; gap: 24px;"><span style="font-family: ${NUM_FONT}; font-size: ${fz(30)}px; color: ${c.accent}; letter-spacing: 3px;">${pageNo}</span><span style="flex: 1; height: 1px; background: ${c.line};"></span></div>
+  <div style="flex: 1; display: flex; flex-direction: column; justify-content: center;">
+    <div style="height: ${fz(100)}px; font-family: ${SERIF_FONT}; font-size: ${fz(150)}px; line-height: 1; color: ${c.accent}; opacity: .72;">“</div>
+    <h2 style="font-size: ${fz(34)}px; line-height: 1.5; letter-spacing: 4px; color: ${c.title}; margin-bottom: 36px;">${title}</h2>
+    ${lines.map((l) => `<p style="font-family: ${SERIF_FONT}; font-size: ${fz(56)}px; line-height: 1.75; font-weight: 600; color: ${c.body}; margin-bottom: 24px;">${l}</p>`).join('\n')}
+  </div>
+</div>`
+}
+
+/** 数据卡：首行作为核心数据大字展示，其余行作为口径与解释，避免数字淹没在普通列表里。 */
+function dataInner(
+  title: string,
+  lines: string[],
+  pageNo: string,
+  format: CardFormat,
+  dark: boolean,
+  scale: number,
+  accent: string
+): string {
+  const fz = (n: number): number => Math.round((n * scale) / 100)
+  const c =
+    format === 'wechat'
+      ? { title: dark ? '#f4efe4' : '#26221c', body: dark ? '#e0d9c9' : '#464035', line: dark ? '#5a5342' : '#d9cfba', accent: accent || '#b0803c' }
+      : { title: dark ? '#f6f1ec' : '#2b2320', body: dark ? '#ddd3cc' : '#4a413c', line: dark ? '#514553' : '#eadde0', accent: accent || '#ff2e63' }
+  const frame =
+    format === 'wechat'
+      ? `margin: 56px; padding: 80px 100px; border-top: 1px solid ${c.line}; border-bottom: 1px solid ${c.line};`
+      : `margin: 64px; padding: 80px 88px; border-radius: 48px; background: ${dark ? 'rgba(30,27,34,.88)' : 'rgba(255,255,255,.92)'}; box-shadow: 0 32px 80px rgba(160,110,90,.2);`
+  const [metric, ...notes] = lines
+  return `<div style="${frame} flex: 1; display: flex; flex-direction: column; position: relative; overflow: hidden;">
+  <div style="display: flex; align-items: center; gap: 24px;"><span style="font-family: ${NUM_FONT}; font-size: ${fz(30)}px; color: ${c.accent}; letter-spacing: 3px;">${pageNo}</span><span style="flex: 1; height: 1px; background: ${c.line};"></span></div>
+  <div style="flex: 1; display: flex; flex-direction: column; justify-content: center;">
+    <div style="font-size: ${fz(28)}px; letter-spacing: 8px; color: ${c.accent}; margin-bottom: 28px;">KEY DATA</div>
+    <h2 style="font-size: ${fz(48)}px; line-height: 1.45; color: ${c.title}; margin-bottom: 40px;">${title}</h2>
+    ${metric ? `<p style="font-family: ${NUM_FONT}, ${SERIF_FONT}; font-size: ${fz(88)}px; line-height: 1.35; font-weight: 800; color: ${c.accent}; margin-bottom: 48px; word-break: break-word;">${metric}</p>` : ''}
+    ${notes.map((l) => `<p style="font-size: ${fz(38)}px; line-height: 1.85; color: ${c.body}; margin-bottom: 20px;">${l}</p>`).join('\n')}
   </div>
 </div>`
 }

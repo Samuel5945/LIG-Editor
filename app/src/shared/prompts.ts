@@ -225,7 +225,7 @@ export function teardownMessages(article: string, skill: string | null): ChatMes
       content: `请拆解以下图文（判断它为什么能成爆款的机制，不做泛泛夸奖），输出结构化拆解报告。
 
 <文章>
-${article.slice(0, 12000)}
+${article}
 </文章>
 
 输出 markdown 报告，第一行为「# 爆款拆解」，必须包含这些二级标题分区：
@@ -250,7 +250,7 @@ export function titleMessages(article: string, skill: string | null): ChatMessag
       content: `请为以下公众号文章起 6 个标题候选并打分。
 
 <文章>
-${article.slice(0, 4000)}
+${article}
 </文章>
 
 严格输出一个 \`\`\`json 围栏包裹的数组，每个元素形如：
@@ -273,7 +273,7 @@ export function coverPromptMessages(article: string, skill: string | null, accen
       content: `请通读下面的公众号文章，提取主题与最有画面感的关键信息（核心场景、主体对象、情绪基调），为它写一段公众号横版封面插画的生图提示词。
 
 <文章>
-${article.slice(0, 6000)}
+${article}
 </文章>
 
 提示词 80-150 字一段话，按以下四个字段的自然顺序组织（不要写字段名，融成连贯的一段话）：
@@ -298,7 +298,7 @@ export function categoryMessages(source: string, skill: string | null): ChatMess
 候选分类：${PROJECT_CATEGORIES.join(' / ')}
 
 <内容>
-${source.slice(0, 4000)}
+${source}
 </内容>
 
 只输出最合适的那一个分类名本身（例如「${PROJECT_CATEGORIES[0]}」），不要输出任何其他文字、标点或解释；若都不贴切，输出「${UNCATEGORIZED}」。`
@@ -452,7 +452,7 @@ export function coverPhotoMessages(article: string, skill: string | null, accent
       content: `请通读下面的公众号文章，为它写一段**完整的封面画面**生图提示词（这张图本身就是封面）。
 
 <文章>
-${article.slice(0, 6000)}
+${article}
 </文章>
 
 提示词 80-150 字一段话，按顺序说清（不要写字段名，融成连贯一段）：
@@ -498,7 +498,7 @@ export function coverHtmlBriefMessages(article: string, skill: string | null, ac
       content: `请通读下面的公众号文章，为它写一段**封面设计指令**（交给另一个模型直接写 HTML 封面，不是生图提示词）。
 
 <文章>
-${article.slice(0, 6000)}
+${article}
 </文章>
 
 指令 60-140 字一段话，按顺序说清这几点（融成连贯一段，不要写字段名、不要分点）：
@@ -549,9 +549,11 @@ const CARD_STYLE_RULES: Record<'wechat' | 'xhs', string> = {
 }
 
 const CARD_JSON_RULES = `输出 JSON 数组，每张卡片一个对象：
-[{"tag": "封面角标", "title": "卡片标题", "body": "正文要点，\\n 分行", "bgPrompt": "背图画面描述"}]
+[{"kind": "standard", "tag": "封面角标", "title": "卡片标题", "body": "正文要点，\\n 分行", "bgPrompt": "背图画面描述"}]
+- kind 只能是 standard / steps / quote / data：standard 为普通要点；steps 用于有先后顺序的操作或流程；quote 用于原文中确有依据的金句或结论；data 用于有明确数字的数据卡。第一张封面固定 standard，最后一张可用 standard 或 quote，中间卡按语义选择，不要整组都是同一种内容卡
 - 第一张是封面卡：title 为主标题（≤20 字），body 为一两行副标题；tag 为 4-8 字角标，紧扣主题（如「续航真相」「硬核科普」），忌用「干货分享」这类万能词；其余卡 tag 留空串
 - 中间 4-7 张内容卡：每张一个要点，title ≤16 字，body 2-5 短行、全卡 ≤80 字，重点词用 **加粗**
+- steps 的 body 每行一个步骤并保持原文顺序；quote 不得虚构名人引语或原文没有的观点；data 的 body 第一行只放核心数字与单位，后续行写清统计口径/时间/比较对象，数字必须能在原文找到，禁止编造或换算成原文没有的数据
 - 最后一张是尾卡：总结收束
 - bgPrompt：20-40 字的抽象/场景画面描述，不含任何文字元素，整组色调风格统一；背图只是氛围底图，不承担信息
 只输出 JSON 数组本身（以 [ 开头、] 结尾），不要任何解释或代码围栏。`
@@ -574,6 +576,11 @@ ${source}
 </${sourceKind}>
 
 ${CARD_STYLE_RULES[format]}
+
+转换规则：
+- 先按原文标题、小节和论证顺序拆成结构，再逐张成卡；封面回答「这组图讲什么」，中间卡保留关键因果、步骤、数字与限制条件，尾卡收束，不要把原文压缩成彼此重复的泛化口号
+- 事实保真优先：不得新增原文没有的数据、引语、案例或结论；原文信息不足以组成步骤卡/数据卡时使用 standard
+- 卡片之间应形成连续阅读节奏，避免每张都重复文章标题；一张装不下时优先拆卡，不靠缩小字号硬塞
 
 ${CARD_JSON_RULES}`
     }
@@ -609,7 +616,7 @@ export function cardsRestyleMessages(
     { role: 'system', content: systemPrompt(skill) },
     {
       role: 'user',
-      content: `下面是一组图片卡片文案，请改写成另一种平台风格，张数与顺序不变，每张的 bgPrompt 原样照抄：
+      content: `下面是一组图片卡片文案，请改写成另一种平台风格，张数与顺序不变，每张的 kind 与 bgPrompt 原样照抄：
 
 <卡片文案>
 ${cardsText}
@@ -642,6 +649,7 @@ ${CARD_STYLE_RULES[format]}
 
 审阅维度：
 - 文案：封面钩子够不够、角标是否贴题、每张要点是否精炼有记忆点、前后是否重复拗口、尾卡收束是否有力
+- 卡型：steps 是否真有先后顺序、quote 是否确有原文依据、data 首行是否为核心数字且保留统计口径；不匹配的卡建议改为 standard
 - 排版密度：单张正文超过 5 行或 80 字会拥挤，建议拆卡或删减；只有 1-2 短行会显得空、字小，应建议「文字大小调到 120-150%」或补一行要点
 - 背图：bgPrompt 是否与该卡内容呼应、整组色调是否统一；画面偏暗的应建议勾选「深色底反白」
 
@@ -688,12 +696,12 @@ export function cardsRefineMessages(
   review?: string
 ): ChatMessage[] {
   const task = review?.trim()
-    ? `请按下面的审阅报告逐条落实文案类修改（排版类建议如文字大小、深色反白由作者手动处理，不用管），报告未点名的张保持原样；张数与顺序不变，每张的 bgPrompt 原样照抄：
+    ? `请按下面的审阅报告逐条落实文案类修改（排版类建议如文字大小、深色反白由作者手动处理，不用管），报告未点名的张保持原样；张数与顺序不变，每张的 kind 与 bgPrompt 原样照抄：
 
 <审阅报告>
 ${review.trim()}
 </审阅报告>`
-    : `请在不改变平台风格的前提下逐张优化：标题更抓人、要点更精炼有记忆点，修正拗口或重复的表达；张数与顺序不变，每张的 bgPrompt 原样照抄：`
+    : `请在不改变平台风格的前提下逐张优化：标题更抓人、要点更精炼有记忆点，修正拗口或重复的表达；张数与顺序不变，每张的 kind 与 bgPrompt 原样照抄：`
   return [
     { role: 'system', content: systemPrompt(skill) },
     {

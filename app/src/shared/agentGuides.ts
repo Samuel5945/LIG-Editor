@@ -100,7 +100,7 @@ body 是 SVG 内片段（不含根 svg 标签）：可用 g/rect/circle/ellipse/
   cards: () =>
     `贴图卡组（落盘 cards.json，画布统一 3:4 竖版 1242×1656，两种风格共用）
 deck：format（wechat 公众号贴图=书面克制 / xhs 小红书贴图=口语活泼）、accent（#rrggbb，覆盖强调色）、caption（发布配文，转平台后作废需重生成）、cards（数组顺序即读者翻页顺序）。
-每张卡：title（必填，封面卡是大标题）、body（必填，\\n 分行，支持 **加粗**）、tag（封面角标文案，仅封面卡生效，空=平台默认）、bgPrompt（AI 背图画面描述，空=纯排版底色）、bgImage（背图 assets/ 相对路径）、bgOpacity（0-100，越大背图越清晰、文字遮罩越淡，缺省 15）、dark（背图偏深时切浅色配色板）、fontScale（80-150，只缩字号不动版式）、mode（layout 排版+背图 / ai 整卡 AI 成图 / design 设计卡）、aiImage（mode=ai 时的成品图路径）、designHtml（mode=design 的卡面设计稿）、numbered（内容卡每行前加强调色序号，封面卡不生效）、png（渲染产物，别自己编，交 render_card 回写）。
+每张卡：title（必填，封面卡是大标题）、body（必填，\\n 分行，支持 **加粗**）、kind（内容卡型：standard 要点 / steps 步骤自动编号 / quote 金句 / data 数据，缺省 standard；data 的 body 首行放核心数字与单位，封面固定封面版式）、tag（封面角标文案，仅封面卡生效，空=平台默认）、bgPrompt（AI 背图画面描述，空=纯排版底色）、bgImage（背图 assets/ 相对路径）、bgOpacity（0-100，越大背图越清晰、文字遮罩越淡，缺省 15）、dark（背图偏深时切浅色配色板）、fontScale（80-150，只缩字号不动版式）、mode（layout 排版+背图 / ai 整卡 AI 成图 / design 设计卡）、aiImage（mode=ai 时的成品图路径）、designHtml（mode=design 的卡面设计稿）、numbered（内容卡每行前加强调色序号，封面卡不生效）、png（渲染产物，别自己编，交 render_card 回写）。
 设计卡（mode=design，排版放开）：designHtml 传 body 内 HTML 片段，全量 CSS 生效（flex/grid/渐变/色块/图文混排，无净化约束），画布 1242×1656 固定，正文建议 ≥30px；配图写 assets/ 相对路径直接嵌；同步内联 script 可用但禁动画/异步等待（截图只等 500ms）；无自动缩字保护，溢出自己控制并 render_preview target:card 自查。同一组里设计卡与排版卡可混排，推送/存档/互切不受影响。
 流程：write_cards 建组（覆盖式，不是追加）→ render_card all:true 出图 → read_cards 核对 rendered_count → push_cards 推送（最多 20 张，要求全部已出图）。
 转风格或大改前先 write_cards 带 archive:true 存一份（写到 cards-风格.json，当前 cards.json 不动），之后可用 read_cards 的 archive 读回对照。

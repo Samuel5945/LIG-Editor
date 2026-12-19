@@ -484,14 +484,23 @@ export function docToExportHtml(
   doc: ArticleDoc,
   resolveImg: (src: string) => string,
   theme?: ArticleTheme,
-  uiDark?: boolean
+  uiDark?: boolean,
+  options?: { stripFirstH1?: boolean }
 ): string {
   const s = buildStyles(theme, uiDark)
+  // 公众号草稿的 title 与 content 是两个字段：推送时剥掉首个 H1，避免主标题在正文顶部再出现一次；
+  // 普通导出/复制不传此选项，仍保留完整文章。H2/H3 与后续同级标题不动。
+  let titleStripped = false
+  const content = (doc.content ?? []).filter((b) => {
+    if (!options?.stripFirstH1 || titleStripped || b.type !== 'heading' || b.attrs.level !== 1) return true
+    titleStripped = true
+    return false
+  })
   // 小节序号：theme.h2Num 启用时按文档 h2 出现顺序生成「01 / 一、」前缀（导出/复制/推送同源）。
   // 标题已自带序号（「一、」「1. 」「01 」「3、」等）时用主题序号格式【替换】它——
   // 剥掉标题开头的手写序号文本，再注入主题序号，避免双重序号
   let h2Seq = 0
-  const body = (doc.content ?? [])
+  const body = content
     .map((b): typeof b => {
       if (!(b.type === 'heading' && b.attrs.level === 2 && theme?.h2Num)) return b
       const first = b.content?.[0]

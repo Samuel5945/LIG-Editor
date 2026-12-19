@@ -3,7 +3,7 @@ import { confirmAction } from './confirm'
 import type { AppPaths, ArticleTheme, CustomThemeLibrary, IdeaCard, ProjectData, ProjectMeta, ProjectSummary, SkillInfo, UpdateCheckResult } from '@shared/types'
 import { PROJECT_CATEGORIES, UNCATEGORIZED } from '@shared/categories'
 import { resolveArticleTheme, sanitizeThemePatch, activeThemesView, CATEGORY_THEMES, THEME_OVERRIDE_KEYS, type ThemeOverrideKey } from '@shared/categoryThemes'
-import { CARD_FORMAT_LABEL, parseCardItems, type CardFormat } from '@shared/cards'
+import { CARD_FORMAT_LABEL, parseCardItems, type CardFormat, type CardItem } from '@shared/cards'
 import { chatOnce } from './copilot/llm'
 import { cardsMessages, categoryMessages } from './copilot/prompts'
 import { replaceFigSuggestion, type FigureOccurrence, type WizardStepId } from '@shared/wizardProgress'
@@ -26,6 +26,7 @@ import ReviewPanel from './components/ReviewPanel'
 import CardsReviewPanel from './components/CardsReviewPanel'
 import TitleCoverPanel from './components/TitleCoverPanel'
 import CardsPanel, { type CardsPanelHandle } from './components/CardsPanel'
+import CardConvertDialog from './components/CardConvertDialog'
 import CalendarBoard from './components/CalendarBoard'
 import IdeaBoard from './components/IdeaBoard'
 import Sidebar from './components/Sidebar'
@@ -161,9 +162,10 @@ export default function App(): JSX.Element {
   const [showTypography, setShowTypography] = useState(false)
   // 三配图管线弹窗（M6）
   const [figRequest, setFigRequest] = useState<FigureRequest | null>(null)
-  // 文章转贴图：展开风格选择 / 转换进行中
+  // 文章转贴图：展开风格选择 / 转换进行中 / AI 结果结构预览（确认前不落盘）
   const [showConvert, setShowConvert] = useState(false)
   const [converting, setConverting] = useState(false)
+  const [convertDraft, setConvertDraft] = useState<{ format: CardFormat; cards: CardItem[] } | null>(null)
   // 工程内存有卡片数据：文章形态下显示「回到贴图」回退入口
   const [hasCards, setHasCards] = useState(false)
   // 脑暴入库后自增，驱动选题库自动刷新
@@ -901,6 +903,12 @@ export default function App(): JSX.Element {
       .catch(() => setHasCards(false))
   }, [current, meta?.format])
 
+  // 切换工程时丢弃尚未确认的转换结果，防止旧文章卡片误写进新工程
+  useEffect(() => {
+    setConvertDraft(null)
+    setShowConvert(false)
+  }, [current])
+
   // 审阅报告存在性：向导「审阅」步完成判定的事实源（写入成功/外部变更后重查）
   useEffect(() => {
     if (!current) {
@@ -933,7 +941,7 @@ export default function App(): JSX.Element {
     setToast('已切回贴图形态，正文保留，贴图面板「回到文章」可随时切回来')
   }, [])
 
-  /** 文章 → 贴图：正文提炼卡片组 → cards.json → 工程切 cards 形态（贴图面板自动逐张渲染） */
+  /** 文章 → 贴图：AI 先生成结构预览；确认前不写 cards.json、不切换工程形态 */
   const convertToCards = useCallback(
     async (format: CardFormat) => {
       const name = currentRef.current
@@ -942,16 +950,13 @@ export default function App(): JSX.Element {
       setConverting(true)
       try {
         const { promise } = chatOnce(cardsMessages(articleRef.current, '文章', format, skillContent), (full) =>
-          setToast(`${label}卡片生成中…已生成 ${full.length} 字`)
+          setToast(`${label}结构生成中…已生成 ${full.length} 字`)
         )
         const parsed = parseCardItems(await promise)
         if (!parsed) throw new Error('卡片解析失败，请重试')
-        await window.api.invoke('cards:write', name, { format, cards: parsed })
-        const m = await window.api.invoke('project:readMeta', name)
-        m.format = 'cards'
-        await window.api.invoke('project:writeMeta', name, m)
-        setMeta(m)
-        setToast(`已生成 ${parsed.length} 张${label}卡片，正在逐张渲染`)
+        if (currentRef.current !== name) throw new Error('生成期间工程已切换，结果未写入；请回到原工程重试')
+        setConvertDraft({ format, cards: parsed })
+        setToast(`已生成 ${parsed.length} 张${label}结构，请预览确认`)
       } catch (err) {
         setToast(`转贴图失败：${err instanceof Error ? err.message : err}`)
       } finally {
@@ -960,6 +965,30 @@ export default function App(): JSX.Element {
     },
     [skillContent]
   )
+
+  /** 确认结构预览：旧卡组先存档，再写入新卡并切到贴图形态；article.md 不动 */
+  const applyConvertDraft = useCallback(async () => {
+    const name = currentRef.current
+    const draft = convertDraft
+    if (!name || !draft) return
+    setConverting(true)
+    try {
+      const previous = await window.api.invoke('cards:read', name)
+      if (previous?.cards.length) await window.api.invoke('cards:archiveWrite', name, previous)
+      await window.api.invoke('cards:write', name, { format: draft.format, cards: draft.cards })
+      const m = await window.api.invoke('project:readMeta', name)
+      m.format = 'cards'
+      await window.api.invoke('project:writeMeta', name, m)
+      setMeta(m)
+      setHasCards(true)
+      setConvertDraft(null)
+      setToast(`已生成 ${draft.cards.length} 张${CARD_FORMAT_LABEL[draft.format]}卡片，正在逐张渲染${previous?.cards.length ? '；原卡组已存档' : ''}`)
+    } catch (err) {
+      setToast(`应用贴图失败：${err instanceof Error ? err.message : err}`)
+    } finally {
+      setConverting(false)
+    }
+  }, [convertDraft])
 
   return (
     <div className="flex h-full flex-col">
@@ -1677,6 +1706,18 @@ export default function App(): JSX.Element {
         </aside>
         </div>
       </div>
+
+      {/* 文章转贴图：结构预览确认后才落盘，旧卡组先存档 */}
+      {convertDraft && (
+        <CardConvertDialog
+          format={convertDraft.format}
+          cards={convertDraft.cards}
+          hasExisting={hasCards}
+          busy={converting}
+          onCancel={() => setConvertDraft(null)}
+          onConfirm={() => void applyConvertDraft()}
+        />
+      )}
 
       {/* 外部修改冲突弹窗 */}
       {conflict && (

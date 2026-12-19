@@ -5,8 +5,6 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
-const MAX_CHARS = 20000 // 提示词体积保护：超长素材截断
-
 export async function extractFileText(file: File): Promise<string> {
   const name = file.name.toLowerCase()
   let text: string
@@ -16,9 +14,8 @@ export async function extractFileText(file: File): Promise<string> {
     // txt / md / html 等文本类直读全文
     text = await file.text()
   }
-  text = text.trim()
-  if (text.length > MAX_CHARS) text = text.slice(0, MAX_CHARS) + '\n…（素材过长已截断）'
-  return text
+  // 附件全文交给主进程按当前模型窗口压缩；这里不再写死 20000 字，避免长文后半段永远不可见
+  return text.trim()
 }
 
 async function extractPdfText(buf: ArrayBuffer): Promise<string> {

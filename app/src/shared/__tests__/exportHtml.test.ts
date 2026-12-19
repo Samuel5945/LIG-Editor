@@ -10,6 +10,23 @@ const TABLE_MD = `| 功能 | 免费版 |
 | 导出 | 无水印 |
 `
 
+describe('公众号草稿正文标题', () => {
+  const doc = mdToDoc('# 文章主标题\n\n导语正文。\n\n## 第一小节\n\n小节内容。')
+
+  it('推送选项只剥首个 H1，主标题字段和普通导出不受影响', () => {
+    const normal = docToExportHtml(doc, (src) => src)
+    const draft = docToExportHtml(doc, (src) => src, undefined, undefined, { stripFirstH1: true })
+    expect(extractTitle(doc, 'fallback')).toBe('文章主标题')
+    expect(normal).toContain('<h1')
+    expect(normal).toContain('文章主标题')
+    expect(draft).not.toContain('<h1')
+    expect(draft).not.toContain('文章主标题')
+    expect(draft).toContain('导语正文。')
+    expect(draft).toContain('<h2')
+    expect(draft).toContain('第一小节')
+  })
+})
+
 describe('表格导出', () => {
   it('pipe 表格 → <table> 内联样式（表头 + 数据行）', () => {
     const html = docToExportHtml(mdToDoc(TABLE_MD), (src) => src)

@@ -14,8 +14,24 @@ import { apiUserAgent, friendlyHttpError } from './apiUa'
  */
 
 const ANTHROPIC_VERSION = '2023-06-01'
-/** thinking 预算：商汤网关上限 1024（实测 >1024 返回 invalid_request），标准 Anthropic 最小 1024，两者兼容 */
-const THINKING_BUDGET = 1024
+/** 商汤兼容网关的 thinking 预算上限 1024；官方 Anthropic 按用户档位给足推理空间 */
+const GATEWAY_THINKING_BUDGET = 1024
+
+function isOfficialAnthropic(baseUrl: string): boolean {
+  try {
+    return new URL(baseUrl).hostname === 'api.anthropic.com'
+  } catch {
+    return false
+  }
+}
+
+function officialThinkingBudget(thinking: ChatStartOptions['thinking']): number {
+  if (thinking === 'minimal') return 1024
+  if (thinking === 'low') return 2048
+  if (thinking === 'high') return 8192
+  if (thinking === 'xhigh' || thinking === 'max') return 16_384
+  return 4096
+}
 
 function messagesUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, '') + '/messages'
@@ -50,17 +66,34 @@ function textOfContent(content: ChatMessage['content']): string {
     .join('\n')
 }
 
-/** OpenAI 形状消息 → Anthropic 请求体（system 提字段、tool 消息转 tool_result 块、空消息剔除） */
+/** OpenAI 形状消息 → Anthropic 请求体：
+ * system 提字段；连续 tool 消息合并为同一条 user 的 tool_result 列表；连续同角色消息合并以满足交替约束；
+ * 开启 extended thinking 时，带回带 signature 的思考块（必须在 text/tool_use 之前）。 */
 export function toAnthropicBody(
   provider: ProviderConfig,
   messages: ChatMessage[],
   options?: ChatStartOptions & { stream: boolean }
 ): Record<string, unknown> {
   const cap = modelCapability(provider, provider.textModel)
-  const maxOut = cap.maxOutput ?? 8192
+  const official = isOfficialAnthropic(provider.baseUrl)
+  const requestedThinking = options?.thinking
+  const thinkingWanted =
+    requestedThinking === undefined || requestedThinking === null
+      ? (cap.reasoning?.defaultOn ?? false)
+      : requestedThinking !== false && requestedThinking !== 'none'
+  // 目录外的官方 Claude 也允许用户显式开思考；默认不擅自开启，避免旧模型收到不支持的参数
+  const thinkingParamAllowed = Boolean(cap.reasoning) || (official && requestedThinking !== undefined && requestedThinking !== null)
+  const thinkingBudget = official ? officialThinkingBudget(requestedThinking) : GATEWAY_THINKING_BUDGET
+  const maxOut = cap.maxOutput ?? (official ? 16_384 : 8192)
 
   const systemParts: string[] = []
   const out: { role: 'user' | 'assistant'; content: Record<string, unknown>[] }[] = []
+  const pushBlocks = (role: 'user' | 'assistant', blocks: Record<string, unknown>[]): void => {
+    if (!blocks.length) return
+    const last = out[out.length - 1]
+    if (last?.role === role) last.content.push(...blocks)
+    else out.push({ role, content: blocks })
+  }
 
   for (const msg of messages) {
     if (msg.role === 'system') {
@@ -69,13 +102,15 @@ export function toAnthropicBody(
       continue
     }
     if (msg.role === 'tool') {
-      out.push({
-        role: 'user',
-        content: [{ type: 'tool_result', tool_use_id: msg.tool_call_id ?? '', content: textOfContent(msg.content) }]
-      })
+      pushBlocks('user', [{ type: 'tool_result', tool_use_id: msg.tool_call_id ?? '', content: textOfContent(msg.content) }])
       continue
     }
     const blocks: Record<string, unknown>[] = []
+    if (msg.role === 'assistant' && thinkingWanted) {
+      for (const block of msg.thinkingBlocks ?? []) {
+        if (block.signature) blocks.push({ type: 'thinking', thinking: block.thinking, signature: block.signature })
+      }
+    }
     if (typeof msg.content === 'string') {
       if (msg.content) blocks.push({ type: 'text', text: msg.content })
     } else {
@@ -88,7 +123,7 @@ export function toAnthropicBody(
         }
       }
     }
-    // assistant 历史里的工具调用 → tool_use 块（思考过程不发回，Anthropic thinking 块有专用回传规则）
+    // assistant 历史里的工具调用 → tool_use 块；无签名的 reasoning 文本不能伪造 thinking 块
     for (const tc of msg.tool_calls ?? []) {
       let input: unknown = {}
       try {
@@ -98,21 +133,18 @@ export function toAnthropicBody(
       }
       blocks.push({ type: 'tool_use', id: tc.id, name: tc.function.name, input })
     }
-    if (blocks.length) out.push({ role: msg.role === 'assistant' ? 'assistant' : 'user', content: blocks })
+    pushBlocks(msg.role === 'assistant' ? 'assistant' : 'user', blocks)
   }
 
-  // 商汤等思考模型默认就输出 thinking 块：思考开关只对声明了 reasoning 的模型下发——
-  // 开 = enabled（预算按网关上限 1024），关 = 显式 disabled（实测能真正关掉默认思考）；无思考能力的模型不发该字段。
-  // 档位（low/high）在此协议不生效：1024 既是商汤网关上限也是标准 Anthropic 的最小预算，没有上下探的空间，
-  // 级别只对 OpenAI 兼容的 reasoning_effort 协议有意义（见 llm.ts openaiThinkingParams）
-  const thinkingWanted = (options?.thinking ?? cap.reasoning?.defaultOn ?? false) !== false
   return {
     model: provider.textModel,
     ...(systemParts.length ? { system: systemParts.join('\n\n') } : {}),
     messages: out,
-    max_tokens: Math.max(maxOut, THINKING_BUDGET + 1024),
+    max_tokens: Math.max(maxOut, thinkingParamAllowed && thinkingWanted ? thinkingBudget + 2048 : 2048),
     stream: options?.stream ?? false,
-    ...(cap.reasoning ? { thinking: thinkingWanted ? { type: 'enabled', budget_tokens: THINKING_BUDGET } : { type: 'disabled' } } : {}),
+    ...(thinkingParamAllowed
+      ? { thinking: thinkingWanted ? { type: 'enabled', budget_tokens: thinkingBudget } : { type: 'disabled' } }
+      : {}),
     ...(options?.tools?.length
       ? { tools: options.tools.map((t) => ({ name: t.function.name, description: t.function.description, input_schema: t.function.parameters })) }
       : {})
@@ -210,6 +242,7 @@ export async function anthropicChatStart(ctx: {
     const decoder = new TextDecoder()
     let buffer = ''
     const tools = new Map<number, ToolAccEntry>()
+    const thinking = new Map<number, { thinking: string; signature: string }>()
     let errored = false
     // 空流哨兵：网关限流时实测会回 HTTP 200 + 零事件的 SSE（kimi-k3 限流场景），若不拦
     // 就是无报错的空回复。事件归一在 shared/parseAnthropicStreamLine——非 null 且非 error
@@ -229,8 +262,16 @@ export async function anthropicChatStart(ctx: {
         }
         sawStreamContent = true
         if (ev.kind === 'text') broadcast('llm:stream', { requestId, delta: ev.text })
-        else if (ev.kind === 'thinking') broadcast('llm:stream', { requestId, delta: '', reasoning: ev.text })
-        else if (ev.kind === 'tool-start') tools.set(ev.index, { id: ev.id, name: ev.name, arguments: '' })
+        else if (ev.kind === 'thinking') {
+          broadcast('llm:stream', { requestId, delta: '', reasoning: ev.text })
+          const block = thinking.get(ev.index) ?? { thinking: '', signature: '' }
+          block.thinking += ev.text
+          thinking.set(ev.index, block)
+        } else if (ev.kind === 'thinking-signature') {
+          const block = thinking.get(ev.index) ?? { thinking: '', signature: '' }
+          block.signature += ev.signature
+          thinking.set(ev.index, block)
+        } else if (ev.kind === 'tool-start') tools.set(ev.index, { id: ev.id, name: ev.name, arguments: '' })
         else if (ev.kind === 'tool-json') {
           const t = tools.get(ev.index)
           if (t) t.arguments += ev.fragment
@@ -247,11 +288,13 @@ export async function anthropicChatStart(ctx: {
       return
     }
     const list = [...tools.values()]
+    const thinkingBlocks = [...thinking.values()].filter((b) => b.signature)
     broadcast('llm:done', {
       requestId,
       toolCalls: list.length
         ? list.map((t, i) => ({ id: t.id || `call_${i}`, name: t.name, arguments: t.arguments || '{}' }))
-        : undefined
+        : undefined,
+      ...(thinkingBlocks.length ? { thinkingBlocks } : {})
     })
   } catch (err) {
     if (signal.aborted) {

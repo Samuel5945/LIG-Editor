@@ -23,9 +23,14 @@ const onToast = vi.fn()
 let chatStarts: string[] = []
 
 /** 往指定轮写一段流式文本并收尾（toolCalls 非空 = 模型要调工具） */
-function finishRound(requestId: string, text: string, toolCalls?: { id: string; name: string; arguments: string }[]): void {
+function finishRound(
+  requestId: string,
+  text: string,
+  toolCalls?: { id: string; name: string; arguments: string }[],
+  thinkingBlocks?: { thinking: string; signature: string }[]
+): void {
   if (text) api.emit('llm:stream', { requestId, delta: text })
-  api.emit('llm:done', { requestId, ...(toolCalls ? { toolCalls } : {}) })
+  api.emit('llm:done', { requestId, ...(toolCalls ? { toolCalls } : {}), ...(thinkingBlocks ? { thinkingBlocks } : {}) })
 }
 
 beforeEach(() => {
@@ -157,6 +162,25 @@ describe('工具循环（chat-tools v1）', () => {
     expect(toolMessage?.content).toContain('分段读取')
     await act(async () => finishRound(chatStarts[1], '内容较长，我会分段读取。'))
     await waitFor(() => expect(screen.getByText('内容较长，我会分段读取。')).toBeTruthy())
+  })
+
+  it('Anthropic 签名思考块随 assistant(tool_calls) 历史进入下一轮', async () => {
+    api.on('agent:callTool', () => ({ ok: true, result: '读取完成' }))
+    await sendUser('读取正文')
+    const signed = [{ thinking: '先读再答', signature: 'sig_chat_1' }]
+    await act(async () => {
+      finishRound(chatStarts[0], '先读', [{ id: 'c1', name: 'read_article', arguments: '{}' }], signed)
+    })
+    await waitFor(() => expect(chatStarts.length).toBe(2))
+    const round2 = api.callsOf('llm:chatStart')[1][1] as {
+      role: string
+      tool_calls?: unknown
+      thinkingBlocks?: unknown
+    }[]
+    const assistantCall = round2.find((m) => m.role === 'assistant' && m.tool_calls)
+    expect(assistantCall?.thinkingBlocks).toEqual(signed)
+    await act(async () => finishRound(chatStarts[1], '读取完成。'))
+    await waitFor(() => expect(screen.getByText('读取完成。')).toBeTruthy())
   })
 
   it('推送类工具必须过确认卡：取消时不执行，「用户取消了推送」如实回填', async () => {

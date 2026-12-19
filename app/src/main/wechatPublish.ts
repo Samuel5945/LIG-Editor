@@ -205,8 +205,11 @@ export async function pushDraft(project: string, variant: 'day' | 'night' = 'day
     if (!existsSync(coverAbs)) throw new Error(`封面图不存在：${meta.cover.main}`)
     const thumbMediaId = await uploadCoverMaterial(token, coverAbs)
 
-    // 第二遍：本地图替换为 CDN URL，产出最终正文 HTML（跟随分类排版调性 + 指定配色变体）
-    const content = docToExportHtml(doc, (src) => urlMap.get(src) ?? src, resolveThemeForExport(meta), variant === 'night')
+    // 第二遍：本地图替换为 CDN URL，产出最终正文 HTML（跟随分类排版调性 + 指定配色变体）。
+    // 主标题已放入草稿 title 字段，正文剥掉首个 H1，避免读者在文章顶部看到两次标题。
+    const content = docToExportHtml(doc, (src) => urlMap.get(src) ?? src, resolveThemeForExport(meta), variant === 'night', {
+      stripFirstH1: true
+    })
 
     const title = extractTitle(doc, project).slice(0, 64)
     const data = await wxFetch<WxError & { media_id: string }>(`${API}/draft/add?access_token=${token}`, {

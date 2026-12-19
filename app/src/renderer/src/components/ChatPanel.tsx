@@ -568,9 +568,9 @@ export default function ChatPanel({
   // ---- 发送一轮 ----
 
   /** 当轮自动附带的工程上下文：贴图工程喂卡片文案，否则喂正文（只拼 API 请求，不进可见历史）。
-   *  正文按模型上下文窗口截断（窗口 60% 折算字符数，中文 1 token≈1.6 字符）；未知窗口保持 8000 字符现状 */
+   *  正文全文传入；若累计历史超窗，由主进程统一摘要，未知窗口模型也不再被旧版 8000 字上限卡住 */
   const buildContext = useCallback(
-    async (cap: ModelCapability): Promise<string> => {
+    async (): Promise<string> => {
       if (!ctxOn || !project) return ''
       if (format === 'cards') {
         const deck = await window.api.invoke('cards:read', project)
@@ -578,8 +578,7 @@ export default function ChatPanel({
         const label = deck.format === 'xhs' ? '小红书' : '公众号'
         return chatContext('cards', `格式：${label}贴图，共 ${deck.cards.length} 张\n${cardsPlainText(deck.cards)}`)
       }
-      const maxChars = cap.contextWindow ? Math.max(8000, Math.floor((cap.contextWindow * 0.6) / 1.6)) : 8000
-      return chatContext('article', article.slice(0, maxChars))
+      return chatContext('article', article)
     },
     [ctxOn, project, format, article]
   )
@@ -681,7 +680,7 @@ export default function ChatPanel({
           setSearching(false)
         }
       }
-      const ctx = await buildContext(cap)
+      const ctx = await buildContext()
       // 文档附件：提取文本拼入上下文
       const docCtx = attachDocs.length > 0
         ? `<附件文档>\n${attachDocs.map((d) => `【${d.name}】\n${d.text}`).join('\n\n---\n\n')}\n</附件文档>\n`
@@ -775,6 +774,7 @@ export default function ChatPanel({
       // 最后一轮的文本/思考提升到 try 外：失败落盘（保留现场）时 catch 里也能拿到
       let lastText = ''
       let lastReasoning = ''
+      let lastThinkingBlocks: ChatMessage['thinkingBlocks']
       try {
         let forceTextOnly = false
         let toolFails = 0
@@ -812,6 +812,7 @@ export default function ChatPanel({
             : parseTextToolCalls(res.text)
           if (res.toolCalls?.length && !nativeProven(modelKey)) markNativeProven(modelKey)
           if (res.reasoning) lastReasoning = res.reasoning
+          lastThinkingBlocks = res.thinkingBlocks
           // 入参统一归一后再入历史与执行（原生与文本协议两条路同一口径）：
           // 模型爱写 line_height / 把数组写成 JSON 字符串，不归一的表现是工具报成功而 meta 没写
           const roundCalls: ToolCallInfo[] = expandWrapperCalls(
@@ -825,6 +826,7 @@ export default function ChatPanel({
           history.push({
             role: 'assistant',
             content: lastText || '',
+            ...(res.thinkingBlocks?.length ? { thinkingBlocks: res.thinkingBlocks } : {}),
             tool_calls: roundCalls.map((t) => ({
               id: t.id,
               type: 'function' as const,
@@ -893,7 +895,7 @@ export default function ChatPanel({
         const note = notes.length ? `${lastText.trim() ? '\n\n' : ''}${notes.join('\n')}` : ''
         const all = [
           ...display,
-          { role: 'assistant', content: lastText + note, ...(lastReasoning ? { reasoning: lastReasoning } : {}), ...(typeof thinkLevel === 'string' && thinkLevel !== 'none' ? { thinkingLevel: thinkLevel } : {}) } as ChatMessage
+          { role: 'assistant', content: lastText + note, ...(lastReasoning ? { reasoning: lastReasoning } : {}), ...(lastThinkingBlocks?.length ? { thinkingBlocks: lastThinkingBlocks } : {}), ...(typeof thinkLevel === 'string' && thinkLevel !== 'none' ? { thinkingLevel: thinkLevel } : {}) } as ChatMessage
         ]
         setMessages(all)
         await persist(all)
@@ -1072,11 +1074,6 @@ export default function ChatPanel({
                     <p className="mt-1 flex items-center gap-1.5 text-st-done"><Icon name="checkCircle" size={12} className="" />已应用到正文</p>
                   ) : (
                     <>
-                      {article.length > 8000 && (
-                        <p className="mt-1 text-st-draft">
-                          <Icon name="alert" size={12} className="mr-1" />当前正文较长，AI 可能只看到开头部分，应用前请确认结尾完整
-                        </p>
-                      )}
                       <button
                         onClick={() => applyArticle(i, articleParsed.update!)}
                         className="mt-1.5 rounded bg-accent px-3 py-1 text-white hover:opacity-90"

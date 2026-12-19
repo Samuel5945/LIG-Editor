@@ -1146,7 +1146,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'write_cards',
     description:
-      '整体写入贴图卡组 cards.json（覆盖式，传完整卡组而不是追加）。每张卡可带 title/body/tag/bgPrompt/bgImage/bgOpacity/dark/fontScale/numbered/mode/aiImage/designHtml，字段口径见 get_guide 的 cards 段；mode=design 是 AI 自写 HTML 的设计卡（排版放开，画布 1242×1656）。写完不会自动出图，要 render_card。archive 传 true 则只存档到 cards-<format>.json（转风格前留原版），不动当前卡组',
+      '整体写入贴图卡组 cards.json（覆盖式，传完整卡组而不是追加）。每张卡可带 title/body/kind/tag/bgPrompt/bgImage/bgOpacity/dark/fontScale/numbered/mode/aiImage/designHtml；kind=standard 要点 / steps 步骤 / quote 金句 / data 数据（缺省 standard），字段口径见 get_guide 的 cards 段；mode=design 是 AI 自写 HTML 的设计卡（排版放开，画布 1242×1656）。写完不会自动出图，要 render_card。archive 传 true 则只存档到 cards-<format>.json（转风格前留原版），不动当前卡组',
     inputSchema: {
       type: 'object',
       properties: {

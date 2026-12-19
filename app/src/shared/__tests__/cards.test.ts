@@ -48,13 +48,20 @@ describe('parseCardItems', () => {
   it('非 JSON 输出返回 null', () => {
     expect(parseCardItems('抱歉，我无法生成')).toBeNull()
   })
+
+  it('合法卡型透传，standard 与非法卡型回退为缺省要点卡', () => {
+    const cards = parseCardItems('[{"title":"步骤","body":"一\\n二","kind":"steps"},{"title":"普通","kind":"standard"},{"title":"未知","kind":"poster"}]')
+    expect(cards?.[0].kind).toBe('steps')
+    expect(cards?.[1].kind).toBeUndefined()
+    expect(cards?.[2].kind).toBeUndefined()
+  })
 })
 
 describe('cardsPlainText', () => {
   it('只留文案字段，本地产物路径不外传，tag 缺省补空串', () => {
     const text = cardsPlainText([card({ bgImage: 'assets/b.png', png: 'cards/wechat/card-1.png' })])
     const parsed = JSON.parse(text) as Record<string, string>[]
-    expect(parsed[0]).toEqual({ tag: '', title: '标题', body: '第一行\n第二行', bgPrompt: '' })
+    expect(parsed[0]).toEqual({ tag: '', kind: 'standard', title: '标题', body: '第一行\n第二行', bgPrompt: '' })
     expect(text).not.toContain('card-1.png')
   })
 })
@@ -65,6 +72,23 @@ describe('cardHtml', () => {
     expect(html).toContain(`width: ${CARD_W}px`)
     expect(html).toContain(`height: ${CARD_H}px`)
     expect(html.startsWith('<!doctype html>')).toBe(true)
+  })
+
+  it('步骤卡自动编号，金句卡与数据卡使用独立版式，封面不套用内容卡型', () => {
+    const opts = { format: 'wechat' as const, index: 1, total: 4, bgSrc: '' }
+    const steps = cardHtml(card({ kind: 'steps' }), opts)
+    const quote = cardHtml(card({ kind: 'quote', body: '真正重要的是结论' }), opts)
+    const data = cardHtml(card({ kind: 'data', body: '68%\n2026 年样本统计' }), opts)
+    const cover = cardHtml(card({ kind: 'data' }), { ...opts, index: 0 })
+    expect(steps).toContain('data-kind="steps"')
+    expect(steps).toContain('01</span>')
+    expect(quote).toContain('data-kind="quote"')
+    expect(quote).toContain('>“</div>')
+    expect(data).toContain('data-kind="data"')
+    expect(data).toContain('KEY DATA')
+    expect(data).toContain('68%')
+    expect(cover).toContain('data-kind="cover"')
+    expect(cover).not.toContain('KEY DATA')
   })
 
   it('标题转义、正文分行且 **加粗** 还原为 <b>', () => {
@@ -271,6 +295,7 @@ describe('normalizeDeck', () => {
   // 构造带白名单外字段的原始 JSON（模拟手写/旧版本/损坏数据的容错路径）
   const rawCard = (extra: Record<string, unknown> = {}): unknown => ({
     tag: '角标',
+    kind: 'quote',
     title: '标题',
     body: '正文',
     bgPrompt: '画面',
@@ -298,6 +323,7 @@ describe('normalizeDeck', () => {
       cards: [
         {
           tag: '角标',
+          kind: 'quote',
           title: '标题',
           body: '正文',
           bgPrompt: '画面',
@@ -321,6 +347,7 @@ describe('normalizeDeck', () => {
       cards: [
         {
           tag: 123,
+          kind: 'poster',
           title: '标题',
           bgOpacity: '30',
           dark: 'yes',
@@ -333,6 +360,7 @@ describe('normalizeDeck', () => {
     })
     expect(deck!.cards[0]).toEqual({
       tag: '',
+      kind: undefined,
       title: '标题',
       body: '',
       bgPrompt: '',

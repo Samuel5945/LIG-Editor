@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   cardsCaptionMessages,
+  categoryMessages,
   coverImageTextRule,
   coverPhotoMessages,
   chatContext,
@@ -8,7 +9,8 @@ import {
   coverHtmlMessages,
   coverPromptMessages,
   freeChatSystemPrompt,
-  teardownMessages
+  teardownMessages,
+  titleMessages
 } from '../prompts'
 
 describe('chatContext', () => {
@@ -140,8 +142,23 @@ describe('teardownMessages（爆款拆解）', () => {
     expect(msgs[1].content).toContain('看不出')
   })
 
-  it('超长文章截到 12000 字（拆机制不需要全文，控上下文）', () => {
+  it('超长文章全文传入，固定截断交给主进程按模型窗口压缩', () => {
     const long = teardownMessages('x'.repeat(20000), null)
-    expect((long[1].content as string).length).toBeLessThan(14000)
+    expect(long[1].content).toContain('x'.repeat(20000))
+  })
+})
+
+describe('长文输入预算', () => {
+  it('标题、三类封面与分类都能读到旧截断点之后的尾部信息', () => {
+    const article = '正文'.repeat(4000) + '\n尾部独特结论：不可忽视'
+    for (const messages of [
+      titleMessages(article, null),
+      coverPromptMessages(article, null),
+      coverPhotoMessages(article, null),
+      coverHtmlBriefMessages(article, null),
+      categoryMessages(article, null)
+    ]) {
+      expect(messages[1].content).toContain('尾部独特结论：不可忽视')
+    }
   })
 })

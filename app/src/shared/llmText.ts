@@ -41,7 +41,8 @@ export function parseOpenAiStreamLine(line: string): StreamLineEvent | null {
 /** Anthropic Messages 流单行事件（kind 区分；无事件行返回 null） */
 export type AnthropicStreamEvent =
   | { kind: 'text'; text: string }
-  | { kind: 'thinking'; text: string }
+  | { kind: 'thinking'; index: number; text: string }
+  | { kind: 'thinking-signature'; index: number; signature: string }
   | { kind: 'tool-start'; index: number; id: string; name: string }
   | { kind: 'tool-json'; index: number; fragment: string }
   /** message_start / content_block_* 的存在证据（空流哨兵用：零事件 = 网关限流空回复） */
@@ -63,13 +64,15 @@ export function parseAnthropicStreamLine(line: string): AnthropicStreamEvent | n
       error?: { message?: string }
       content_block?: { type: string; id?: string; name?: string }
       index?: number
-      delta?: { type?: string; text?: string; thinking?: string; partial_json?: string }
+      delta?: { type?: string; text?: string; thinking?: string; partial_json?: string; signature?: string }
     }
     if (json.type === 'error') return { kind: 'error', message: json.error?.message ?? 'Anthropic 流错误' }
     if (json.type === 'content_block_delta') {
       const d = json.delta
       if (d?.type === 'text_delta' && d.text) return { kind: 'text', text: d.text }
-      if (d?.type === 'thinking_delta' && d.thinking) return { kind: 'thinking', text: d.thinking }
+      if (d?.type === 'thinking_delta' && d.thinking) return { kind: 'thinking', index: json.index ?? 0, text: d.thinking }
+      if (d?.type === 'signature_delta' && d.signature)
+        return { kind: 'thinking-signature', index: json.index ?? 0, signature: d.signature }
       if (d?.type === 'input_json_delta' && d.partial_json)
         return { kind: 'tool-json', index: json.index ?? 0, fragment: d.partial_json }
       return { kind: 'content' }
@@ -262,17 +265,34 @@ export function parseTextToolCalls(text: string): { calls: { name: string; argum
   return { calls: [...xml.calls, ...fence.calls], cleaned: fence.cleaned }
 }
 
+/** 文本协议用的精简参数表：必填优先；无必填时列前 4 个可选参数，避免模型只能靠报错猜键名 */
+function toolParamsBrief(parameters: unknown): string {
+  if (!parameters || typeof parameters !== 'object') return ''
+  const schema = parameters as {
+    required?: unknown
+    properties?: Record<string, { type?: unknown }>
+  }
+  const properties = schema.properties && typeof schema.properties === 'object' ? schema.properties : {}
+  const required = Array.isArray(schema.required) ? schema.required.filter((k): k is string => typeof k === 'string') : []
+  const keys = (required.length ? required : Object.keys(properties).slice(0, 4)).filter((k) => k in properties)
+  if (!keys.length) return ''
+  return keys
+    .map((k) => `${k}${required.includes(k) ? '*' : ''}:${typeof properties[k]?.type === 'string' ? properties[k].type : 'any'}`)
+    .join(', ')
+}
+
 /** 工具名单写进系统提示：走文本协议的模型收不到原生 tools schema，这是它获知「有哪些工具」的唯一途径。
  *  曾因此出过一次事故：模型看不见 export_docx，用户说「导出 word」它就把全文贴回对话 */
 export function toolsInventory(tools: ChatToolSchema[]): string {
   if (!tools.length) return ''
   const brief = tools.map((t) => {
-    const d = t.function.description.split(/[：:（(。；;]/)[0].trim()
-    return `${t.function.name} ${d.slice(0, 24)}`
+    const d = t.function.description.split(/[：:（(。；;]/)[0].trim().slice(0, 72)
+    const params = toolParamsBrief(t.function.parameters)
+    return `- ${t.function.name} ${d}${params ? `；参数：${params}` : ''}`
   })
-  return `可用工具（名字 → 用途）：${brief.join(' / ')}。
+  return `可用工具（* 为必填参数）：\n${brief.join('\n')}
 凡是这些工具能做的事（改正文、写正文、排版、配图生图、设封面、导出、推送）都必须发起工具调用来完成，不能凭上下文里的正文自己复述——用户要 Word/HTML 时调 export_docx/export_html 并把返回的文件路径原样告知，绝不要把正文贴回对话代替文件。
-清单里存在的能力就是编辑器已经提供的能力，绝不能回答「编辑器不支持」「只能手动复制到 Word」；不确定参数就按上面的名字直接发起调用，由工具返回的错误信息来纠正。
+清单里存在的能力就是编辑器已经提供的能力，绝不能回答「编辑器不支持」「只能手动复制到 Word」；按清单中的参数名与类型调用，仍不确定时由工具返回的错误信息来纠正。
 字段名与取值口径不确定时先调 get_guide（topic 取 theme / markdown / cards / pipeline / publish）取那一册手册再动手，不要凭印象造键名——键名不认识会进返回的 ignoredKeys / droppedKeys，必须照实转述。`
 }
 

@@ -471,6 +471,8 @@ export interface ChatMessage {
   content: string | ContentPart[]
   /** assistant 消息的思考过程（reasoning/reasoning_content/thinking_delta 归一），随会话落盘 */
   reasoning?: string
+  /** Anthropic extended thinking 的签名块：开启思考时必须原样回传，界面只展示 reasoning 文本 */
+  thinkingBlocks?: { thinking: string; signature: string }[]
   /** 生成该条回复时用户显式选的思考档位（跟随/关闭不记）：历史里的思考块据此标「思考·高」这类档位缀 */
   thinkingLevel?: ThinkingLevel
   /** assistant 消息携带的工具调用；对应结果以 role:'tool' 消息回填（chat-tools v1） */
@@ -998,7 +1000,7 @@ export interface IpcEvents {
   /** 流式对话增量片段 */
   'llm:stream': { requestId: string; delta: string; reasoning?: string }
   /** 流式对话结束；error 非空表示异常终止。toolCalls 非空 = 模型发起了工具调用，等待渲染层执行后回填下一轮 */
-  'llm:done': { requestId: string; error?: string; toolCalls?: ToolCallInfo[] }
+  'llm:done': { requestId: string; error?: string; toolCalls?: ToolCallInfo[]; thinkingBlocks?: { thinking: string; signature: string }[] }
   /** figures/*.html 被外部修改后自动重渲染完成；png 为新图相对路径 */
   'figure:rendered': { project: string; html: string; png: string }
   /** 左栏工作树监听的工程内资产有增删改（Agent 直改/导入等）；渲染层刷新该工程资产节点 */

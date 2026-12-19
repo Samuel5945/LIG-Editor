@@ -12,13 +12,15 @@ import { Segmented } from '../ui/primitives'
 import { confirmAction } from '../confirm'
 import {
   CARD_FORMAT_LABEL,
+  CARD_KIND_LABEL,
   buildAiCardPrompt,
   buildCardBgPrompt,
   cardsPlainText,
   parseCardItems,
   type CardDeck,
   type CardFormat,
-  type CardItem
+  type CardItem,
+  type CardKind
 } from '@shared/cards'
 import { chatOnce } from '../copilot/llm'
 import {
@@ -353,6 +355,22 @@ const CardsPanel = forwardRef<CardsPanelHandle, CardsPanelProps>(function CardsP
     [project, renderSeq]
   )
 
+  /** 内容卡型：要点 / 步骤 / 金句 / 数据，立即重渲该卡；封面固定封面版式 */
+  const changeKind = useCallback(
+    async (i: number, kind: CardKind) => {
+      const cur = deckRef.current
+      if (!cur?.cards[i]) return
+      const next = {
+        ...cur,
+        cards: cur.cards.map((c, j) => (j === i ? { ...c, kind: kind === 'standard' ? undefined : kind } : c))
+      }
+      setDeck(next)
+      await window.api.invoke('cards:write', project, next)
+      await renderSeq([i])
+    },
+    [project, renderSeq]
+  )
+
   /** 强调色变更（null 恢复平台默认）：着色点遍布全组，整组重渲 */
   const setAccent = useCallback(
     async (color: string | null) => {
@@ -469,6 +487,7 @@ const CardsPanel = forwardRef<CardsPanelHandle, CardsPanelProps>(function CardsP
         bgOpacity: d.cards[i]?.bgOpacity,
         dark: d.cards[i]?.dark,
         fontScale: d.cards[i]?.fontScale,
+        kind: d.cards[i]?.kind,
         numbered: d.cards[i]?.numbered,
         aiImage: d.cards[i]?.aiImage ?? ''
       }))
@@ -937,6 +956,22 @@ const CardsPanel = forwardRef<CardsPanelHandle, CardsPanelProps>(function CardsP
                 ) : (
                   card.bgImage && <span className="text-[10px]">已有背图</span>
                 )}
+                {i > 0 && card.mode !== 'ai' && card.mode !== 'design' && (
+                  <label className="flex items-center gap-1 text-[10px] text-ink-dim" title="按内容选择版式：步骤自动编号，金句突出引用，数据突出首行核心数字">
+                    卡型
+                    <select
+                      aria-label={`第 ${i + 1} 张卡型`}
+                      value={card.kind ?? 'standard'}
+                      onChange={(e) => void changeKind(i, e.target.value as CardKind)}
+                      disabled={globalBusy || bgBusy !== null || aiBusy !== null}
+                      className="rounded border border-panel-3 bg-panel-3 px-1.5 py-0.5 text-[10px] text-ink outline-none disabled:opacity-40"
+                    >
+                      {Object.entries(CARD_KIND_LABEL).map(([kind, label]) => (
+                        <option key={kind} value={kind}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 {/* 溢出预警：页内溢出保护实测缩字系数 <1 时提示，数据由渲染回写（renderedZoom）；设计卡/AI 成图无此保护 */}
                 {card.mode !== 'ai' && card.mode !== 'design' && card.renderedZoom !== undefined && card.renderedZoom < 0.98 && (
                   <span
@@ -1045,13 +1080,13 @@ const CardsPanel = forwardRef<CardsPanelHandle, CardsPanelProps>(function CardsP
                     />
                     深色底反白
                   </label>
-                  {i > 0 && (
-                    <label className="flex w-fit cursor-pointer items-center gap-1.5 text-[10px] text-ink-dim" title="每条要点前加 01/02 强调色编号，步骤清单更清晰">
+                  {i > 0 && (!card.kind || card.kind === 'standard' || card.kind === 'steps') && (
+                    <label className="flex w-fit cursor-pointer items-center gap-1.5 text-[10px] text-ink-dim" title={card.kind === 'steps' ? '步骤卡始终自动编号' : '每条要点前加 01/02 强调色编号，步骤清单更清晰'}>
                       <input
                         type="checkbox"
-                        checked={Boolean(card.numbered)}
+                        checked={Boolean(card.numbered) || card.kind === 'steps'}
                         onChange={(e) => void toggleNumbered(i, e.target.checked)}
-                        disabled={globalBusy || bgBusy !== null || aiBusy !== null}
+                        disabled={globalBusy || bgBusy !== null || aiBusy !== null || card.kind === 'steps'}
                         className="accent-accent"
                       />
                       要点序号

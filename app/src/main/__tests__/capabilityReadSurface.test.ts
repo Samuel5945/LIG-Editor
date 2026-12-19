@@ -116,7 +116,7 @@ describe('贴图卡组读写', () => {
         caption: '配图发小红书',
         cards: [
           { title: '封面卡', body: '三句话讲完', bgPrompt: '纯色底' },
-          { title: '第二张', body: '要点一\n要点二', numbered: true, myOwnField: 'x' }
+          { title: '第二张', body: '68%\n2026 年样本', kind: 'data', numbered: true, myOwnField: 'x' }
         ]
       }
     })
@@ -126,6 +126,7 @@ describe('贴图卡组读写', () => {
     const back = call('read_cards', { project: P })
     expect(back.format).toBe('xhs')
     expect(back.card_count).toBe(2)
+    expect(back.cards[1].kind).toBe('data')
     expect(back.rendered_count).toBe(0)
     expect(back.hint).toMatch(/还没有 PNG|全部已出图|render_card/)
     // 与向导立项同规：有卡组即贴图形态

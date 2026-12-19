@@ -93,6 +93,8 @@ export interface ChatRoundResult {
   /** 思考过程全文（模型未思考时为空串） */
   reasoning: string
   toolCalls?: ToolCallInfo[]
+  /** Anthropic 签名思考块：随 assistant 历史回传（extended thinking + tool use 必需） */
+  thinkingBlocks?: { thinking: string; signature: string }[]
 }
 
 /** chat-tools v1：带工具的单轮流式对话。toolCalls 非空 = 模型要调工具，调用方执行后把
@@ -126,13 +128,13 @@ export function chatOnceWithTools(
         options?.onReasoning?.(reasoningFull, reasoning)
       }
     })
-    offDone = window.api.on('llm:done', ({ requestId: id, error, toolCalls }) => {
+    offDone = window.api.on('llm:done', ({ requestId: id, error, toolCalls, thinkingBlocks }) => {
       if (id !== requestId) return
       settle(() => {
         offStream()
         offDone()
         if (error) reject(new Error(error))
-        else resolve({ text: full, reasoning: reasoningFull, toolCalls })
+        else resolve({ text: full, reasoning: reasoningFull, toolCalls, thinkingBlocks })
       })
     })
     // invoke 本身失败（如桥接层异常）不会有 llm:done 来收场，直接当错误收掉

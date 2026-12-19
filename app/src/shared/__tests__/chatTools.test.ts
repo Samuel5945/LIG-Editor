@@ -231,6 +231,19 @@ describe('toolsInventory · 走文本协议时模型怎么知道有工具', () =
     expect(s.split('\n')[0].length).toBeLessThan(200)
   })
 
+  it('文本协议附必填参数与类型，模型不必靠报错猜键名', () => {
+    const tool = mk('write_article', '整体覆写正文')
+    tool.function.parameters = {
+      type: 'object',
+      properties: { project: { type: 'string' }, content: { type: 'string' }, optional: { type: 'boolean' } },
+      required: ['project', 'content']
+    }
+    const s = toolsInventory([tool])
+    expect(s).toContain('project*:string')
+    expect(s).toContain('content*:string')
+    expect(s).not.toContain('optional:boolean')
+  })
+
   it('没有工具时不给清单（纯文本对话不该出现工具名单）', () => {
     expect(toolsInventory([])).toBe('')
   })
@@ -342,8 +355,16 @@ describe('parseOpenAiStreamLine · 流单行归一（主进程 chatStart 的解�
 describe('parseAnthropicStreamLine · Anthropic Messages 流事件归一', () => {
   it('三类 delta：text / thinking（归一为 reasoning 通道）/ input_json_delta（工具参数碎片）', () => {
     expect(parseAnthropicStreamLine('data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"答"}}')).toEqual({ kind: 'text', text: '答' })
-    expect(parseAnthropicStreamLine('data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"想"}}')).toEqual({ kind: 'thinking', text: '想' })
+    expect(parseAnthropicStreamLine('data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"想"}}')).toEqual({ kind: 'thinking', index: 0, text: '想' })
     expect(parseAnthropicStreamLine('data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"a\\""}}')).toEqual({ kind: 'tool-json', index: 1, fragment: '{"a"' })
+  })
+
+  it('签名 delta 带 index 与 signature，供 extended thinking 历史原样回传', () => {
+    expect(parseAnthropicStreamLine('data: {"type":"content_block_delta","index":2,"delta":{"type":"signature_delta","signature":"sig_abc"}}')).toEqual({
+      kind: 'thinking-signature',
+      index: 2,
+      signature: 'sig_abc'
+    })
   })
 
   it('tool_use 起始事件带 id/name；message_start 记为内容证据；error 事件取服务端消息', () => {
