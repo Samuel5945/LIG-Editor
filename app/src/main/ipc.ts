@@ -26,6 +26,7 @@ import { listCategoryPresets, saveCategoryPreset } from './categoryPresetStore'
 import { openMdFile } from './projectStore'
 import { checkForUpdate, dismissVersion } from './updateChecker'
 import { callTool, listExecTools } from './capabilityCore'
+import { listMounts, mountFolder, removeMount } from './mountStore'
 
 /** 类型安全的 handle 注册：通道名与出入参由 IpcApi 单一来源约束 */
 function handle<C extends keyof IpcApi>(
@@ -247,6 +248,21 @@ export function registerIpc(): void {
       // 错误不抛：作为 tool 结果回传给模型，由它自行解释或换路
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
+  })
+
+  // ---- 本地文件夹挂载（只读素材库）：原生目录选择 → 主进程只读扫描生成项目速览 ----
+  handle('mount:list', () => listMounts())
+  handle('mount:remove', (id) => removeMount(id))
+  handle('mount:pick', async () => {
+    const w = targetWin()
+    const opts = {
+      title: '选择要挂载到对话的本地文件夹（只读扫描）',
+      buttonLabel: '挂载此文件夹',
+      properties: ['openDirectory' as const]
+    }
+    const res = w ? await dialog.showOpenDialog(w, opts) : await dialog.showOpenDialog(opts)
+    if (res.canceled || !res.filePaths?.length) return null
+    return mountFolder(res.filePaths[0])
   })
 
   handle('project:saveAsset', (project, relPath, base64) => store.saveAsset(project, relPath, base64))

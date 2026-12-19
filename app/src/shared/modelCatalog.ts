@@ -5,7 +5,7 @@
  * 未知模型返回空声明 —— 调用侧按「无能力信息」处理，保持与目录引入前相同的行为。
  */
 
-import type { ContentPart, ModelInfo, ProviderConfig, ThinkingLevel } from './types'
+import type { ChatMessage, ContentPart, ModelInfo, ProviderConfig, ThinkingLevel } from './types'
 
 export interface ModelCapability {
   /** 上下文窗口（tokens） */
@@ -148,12 +148,48 @@ export function hasImageInput(cap: ModelCapability): boolean {
   return cap.inputModalities?.includes('image') ?? false
 }
 
-/** 估算消息内容的 token 数：中文为主按 ~1.6 字符/token 粗估（图片按固定级别计，忽略不计）。
- * 截断/压缩阈值都基于这个粗估，不追求精确 */
+/** 当前生效模型的身份：原生工具支持情况按它记账，不能用全局默认模型替代会话覆盖模型 */
+export function modelRequestKey(provider: Pick<ProviderConfig, 'baseUrl' | 'textModel'> | null | undefined): string {
+  return provider ? `${provider.baseUrl}|${provider.textModel}` : 'unknown'
+}
+
+/** 文本 token 粗估：CJK 按字、ASCII 按约 4 字符/token，其余 Unicode 按约 1.6 字符/token。
+ * 旧实现不区分语言一律 /1.6，会把英文与代码高估约 2.5 倍，导致长上下文被过早截断。 */
 export function estimateTokens(content: string | ContentPart[]): number {
-  const chars =
+  const text =
     typeof content === 'string'
-      ? content.length
-      : content.reduce((s, p) => s + (p.type === 'text' ? p.text.length : 0), 0)
-  return Math.ceil(chars / 1.6)
+      ? content
+      : content.filter((p) => p.type === 'text').map((p) => p.text).join('')
+  let cjk = 0
+  let ascii = 0
+  let other = 0
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0
+    if (
+      (cp >= 0x2e80 && cp <= 0x9fff) ||
+      (cp >= 0xac00 && cp <= 0xd7af) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xff00 && cp <= 0xffef)
+    ) {
+      cjk++
+    } else if (cp <= 0x7f) {
+      ascii++
+    } else {
+      other++
+    }
+  }
+  return Math.ceil(cjk + ascii / 4 + other / 1.6)
+}
+
+/** 一条消息的完整 token 粗估：正文之外计入角色开销与 tool_calls（写文章的正文常在 arguments 里）。
+ * 图片由供应商按分辨率计费，这里为每张图留 1024 token 的保守预算，避免多图请求完全不计入上下文。 */
+export function estimateMessageTokens(message: Pick<ChatMessage, 'content' | 'tool_calls'>): number {
+  let total = estimateTokens(message.content) + 4
+  if (Array.isArray(message.content)) {
+    total += message.content.filter((p) => p.type === 'image_url').length * 1024
+  }
+  for (const call of message.tool_calls ?? []) {
+    total += estimateTokens(call.function.name) + estimateTokens(call.function.arguments) + 12
+  }
+  return total
 }

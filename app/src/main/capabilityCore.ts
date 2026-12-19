@@ -33,6 +33,12 @@ import { exportDocx, exportPdf } from './docExport'
 import { exportDesignLongImage, exportLongImage } from './longImageExport'
 import { pushCards, pushDraft } from './wechatPublish'
 import { listSkills, parseDescription, readSkill, saveSkill } from './skillStore'
+import {
+  mountedListDirTool,
+  mountedOverviewTool,
+  mountedReadFileTool,
+  mountedSearchFilesTool
+} from './mountStore'
 import { deleteTheme, listLibrary, saveTheme, setActiveTheme } from './themeStore'
 import { broadcast, pauseProjectWatcher, resumeProjectWatcher } from './ipc'
 
@@ -1654,6 +1660,65 @@ export const TOOLS: ToolDef[] = [
         hint: groups.length ? `${groups.length} 组同名工程：这一批调用请带 dir（绝对路径）而不是 project 名` : '没有同名工程'
       }
     }
+  },
+  // ---- 本地文件夹挂载（只读素材库）：挂载由用户在对话输入区「挂载目录」发起，工具只读已挂载目录 ----
+  {
+    name: 'mounted_overview',
+    description:
+      '查看已挂载本地文件夹的项目速览（目录统计 + README 摘录 + 清单文件摘录 + 目录文件列表）。用户挂载本机项目文件夹让你据此写作/分析时先读它；需要具体细节再用 mounted_search_files / mounted_read_file / mounted_list_dir。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mount: { type: 'string', description: '挂载目录名或 id（只挂载了一个时可省略）' }
+      }
+    },
+    handler: (args) => mountedOverviewTool(args)
+  },
+  {
+    name: 'mounted_list_dir',
+    description:
+      '列出已挂载本地文件夹（或其中某个子目录）的目录与文件。path 省略为挂载根；隐藏目录、构建/依赖目录（node_modules、bin、obj、dist 等）与密钥类文件不列出也不可读。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: '相对挂载目录根的子目录路径（正斜杠），省略表示根目录' },
+        mount: { type: 'string', description: '挂载目录名或 id（只挂载了一个时可省略）' }
+      }
+    },
+    handler: (args) => mountedListDirTool(args)
+  },
+  {
+    name: 'mounted_read_file',
+    description:
+      '读取已挂载本地文件夹里的一个文本文件（源码 / 文档 / 配置），按行区间返回带行号内容。path 必须是相对挂载目录根的正斜杠路径，不能是绝对路径或含 ..；禁止读取密钥/凭据类文件。默认每次最多返回 200 行，文件长时按返回提示传 start_line 续读。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: '相对挂载目录根的文件路径，如 src/main.ts' },
+        start_line: { type: 'number', description: '起始行（1 起，默认 1）' },
+        end_line: { type: 'number', description: '结束行（含，默认 start_line+199）' },
+        mount: { type: 'string', description: '挂载目录名或 id（只挂载了一个时可省略）' }
+      },
+      required: ['path']
+    },
+    handler: (args) => mountedReadFileTool(args)
+  },
+  {
+    name: 'mounted_search_files',
+    description:
+      '在已挂载本地文件夹的可读文本文件里搜索关键词（字面量，不是正则，默认不区分大小写），返回「文件路径:行号: 行内容」。可选 path 限定在某个子目录内检索；找不到时可换更短关键词或先用 mounted_list_dir。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '要搜索的字面量关键词' },
+        path: { type: 'string', description: '限定搜索范围的相对子目录/文件路径（正斜杠），省略为整个挂载目录' },
+        case_sensitive: { type: 'boolean', description: '是否区分大小写（默认 false）' },
+        max_results: { type: 'number', description: '最多返回多少处匹配（默认 40，上限 100）' },
+        mount: { type: 'string', description: '挂载目录名或 id（只挂载了一个时可省略）' }
+      },
+      required: ['query']
+    },
+    handler: (args) => mountedSearchFilesTool(args)
   }
 ]
 

@@ -64,6 +64,7 @@ describe('chatStart · 会话级模型覆盖', () => {
     expect(url).toBe('https://token.sensenova.cn/v1/chat/completions')
     expect(body.model).toBe('deepseek-v4-flash')
     expect(body.reasoning_effort).toBe('high')
+    expect(body.max_tokens).toBe(65_536)
     expect(broadcastMock).toHaveBeenCalledWith('llm:done', { requestId: 'r1', toolCalls: undefined })
   })
 
@@ -91,5 +92,7 @@ describe('chatStart · 会话级模型覆盖', () => {
     expect(body.model).toBe('global-plain')
     // 全局模型无思考能力目录：不发思考参数
     expect(body.reasoning_effort).toBeUndefined()
+    // 未知模型也不再依赖供应商默认输出上限
+    expect(body.max_tokens).toBe(16_384)
   })
 })

@@ -43,5 +43,9 @@ export const TOOL_LABELS: Record<string, string> = {
   export_longimage: '导出长图',
   export_design_longimage: '导出设计长图',
   push_draft: '推送公众号草稿',
-  push_cards: '推送贴图草稿'
+  push_cards: '推送贴图草稿',
+  mounted_overview: '查看挂载目录速览',
+  mounted_list_dir: '浏览挂载目录',
+  mounted_read_file: '读取挂载目录文件',
+  mounted_search_files: '搜索挂载目录'
 }

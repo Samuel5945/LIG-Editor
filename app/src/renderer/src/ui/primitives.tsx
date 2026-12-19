@@ -336,7 +336,7 @@ export function Switch({ checked, onChange, label, title, disabled }: SwitchProp
         }`}
       >
         <span
-          className={`absolute top-[2px] h-[15px] w-[15px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,.25)] transition-all ${
+          className={`absolute top-[2px] h-[15px] w-[15px] rounded-full bg-[rgb(var(--switch-knob))] shadow-[0_1px_3px_rgba(0,0,0,.25)] transition-all ${
             checked ? 'right-[2px]' : 'left-[2px]'
           }`}
         />

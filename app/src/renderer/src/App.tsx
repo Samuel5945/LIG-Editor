@@ -149,7 +149,6 @@ export default function App(): JSX.Element {
   const [wallPinned, setWallPinned] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(() => localStorage.getItem('lig-pane-right-collapsed') === '1')
   const [skills, setSkills] = useState<SkillInfo[]>([])
-  const [skillName, setSkillName] = useState('')
   const [skillContent, setSkillContent] = useState<string | null>(null)
   const [modifySel, setModifySel] = useState<EditorSelection | null>(null)
   const [reviewRequest, setReviewRequest] = useState(0)
@@ -325,33 +324,21 @@ export default function App(): JSX.Element {
     void reloadThemes()
   }, [refreshProjects, refreshSkills, reloadThemes])
 
-  // ---- Skill 挂载：读 SKILL.md 全文注入系统提示；随工程持久化到 meta.style_skill ----
+  // ---- 工程风格 Skill：读 SKILL.md 全文注入各写作提示词（来自工程 meta.style_skill：分类预设 / AI set_project_skill）
+  // 手动调用 Skill 走对话输入区「＋」菜单（会话级），这里只负责工程级自动挂载 ----
 
-  const mountSkill = useCallback(
-    async (name: string, persistToMeta = true) => {
-      setSkillName(name)
-      if (!name) {
-        setSkillContent(null)
-      } else {
-        try {
-          setSkillContent(await window.api.invoke('skill:read', name))
-        } catch (err) {
-          setSkillContent(null)
-          setSkillName('')
-          setToast(`Skill 读取失败：${err instanceof Error ? err.message : err}`)
-          return
-        }
-      }
-      const project = currentRef.current
-      if (persistToMeta && project) {
-        const m = await window.api.invoke('project:readMeta', project)
-        m.style_skill = name || undefined
-        await window.api.invoke('project:writeMeta', project, m)
-        setMeta(m)
-      }
-    },
-    []
-  )
+  const mountSkill = useCallback(async (name: string) => {
+    if (!name) {
+      setSkillContent(null)
+      return
+    }
+    try {
+      setSkillContent(await window.api.invoke('skill:read', name))
+    } catch (err) {
+      setSkillContent(null)
+      setToast(`Skill 读取失败：${err instanceof Error ? err.message : err}`)
+    }
+  }, [])
 
   // ---- 打开 / 新建 ----
 
@@ -371,7 +358,7 @@ export default function App(): JSX.Element {
       // 从墙上/树里点开工程就退出「钉住封面墙」，否则开完工程还停在墙上
       setWallPinned(false)
       // 不切向导步骤：脑暴立项后向导自己停在成文步看流式
-      await mountSkill(data.meta.style_skill ?? '', false)
+      await mountSkill(data.meta.style_skill ?? '')
     },
     [mountSkill]
   )
@@ -1643,24 +1630,6 @@ export default function App(): JSX.Element {
               <Icon name="message" size={13} className="text-accent" />
               对话
             </span>
-            {/* Skill 挂载（§5.9 头部降噪）：圆角下拉 + 当前挂载状态点，一眼看出这轮对话带不带风格 */}
-            <select
-              value={skillName}
-              onChange={(e) => mountSkill(e.target.value)}
-              title={skills.find((s) => s.name === skillName)?.description ?? '挂载写作风格 Skill：注入系统提示，作用范围=对话'}
-              className={`ml-auto h-[26px] max-w-[150px] shrink min-w-0 truncate rounded-full border bg-panel-2 px-2.5 text-[11.5px] outline-none ${
-                skillName ? 'border-accent/60 font-semibold text-accent' : 'border-panel-3 text-ink-dim'
-              }`}
-            >
-              <option value="">无 Skill</option>
-              {skills
-                .filter((s) => s.enabled || s.name === skillName)
-                .map((s) => (
-                  <option key={s.name} value={s.name}>
-                    {s.name}
-                  </option>
-                ))}
-            </select>
           </div>
           {/* 常驻挂载保住流式状态 */}
           <div className="flex min-h-0 flex-1 flex-col">

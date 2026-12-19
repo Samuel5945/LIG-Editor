@@ -382,7 +382,7 @@ export default function IntegrationDialog({
           ) : (
             <div className="space-y-3">
               <p className="text-ink-dim">
-                Skill 是注入 AI 系统提示的方法论文件（SKILL.md）。停用后不出现在挂载下拉，内容保留可随时恢复。
+                Skill 是注入 AI 系统提示的方法论文件（SKILL.md）。停用后不出现在对话「＋ → 调用 Skill」列表，内容保留可随时恢复。
               </p>
               {skills.length === 0 && <p className="text-ink-dim">skills/ 目录下暂无 Skill</p>}
               {skills.map((s) => (

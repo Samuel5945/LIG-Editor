@@ -743,6 +743,29 @@ export interface LongImageResult {
   count: number
 }
 
+/** 挂载的本地文件夹（只读素材库）：主进程扫描后的统计 + 项目速览 */
+export interface MountedFolder {
+  id: string
+  /** 目录名（重名时带短后缀） */
+  name: string
+  /** 目录绝对路径 */
+  path: string
+  /** 遍历到的文件总数 */
+  scannedFiles: number
+  /** 入选可读文本的文件数（源码 / 文档 / 配置） */
+  textFiles: number
+  /** 被跳过的文件数（构建产物 / 二进制 / 锁文件 / 超大 / 密钥类） */
+  skippedFiles: number
+  /** 可读文本总字节数（约） */
+  totalBytes: number
+  /** 项目速览（给模型看的仓库地图，限长） */
+  overview: string
+  /** 速览是否被截断 */
+  overviewTruncated: boolean
+  /** 扫描是否因目录过大而提前停止 */
+  scanTruncated: boolean
+}
+
 export interface IpcApi {
   'app:getPaths': () => AppPaths
   'app:ping': () => string
@@ -846,6 +869,13 @@ export interface IpcApi {
   'agent:listTools': () => { name: string; description: string; parameters: unknown }[]
   /** 执行对话工具：错误不抛，转 { ok:false, error } 由渲染层作为 tool 结果回传给模型 */
   'agent:callTool': (name: string, args: Record<string, unknown>) => { ok: boolean; result?: unknown; error?: string }
+  // ---- 本地文件夹挂载（只读素材库）----
+  /** 弹原生目录选择框并挂载：只读扫描生成项目速览；取消返回 null */
+  'mount:pick': () => Promise<MountedFolder | null>
+  /** 当前已挂载目录（含速览与统计） */
+  'mount:list': () => MountedFolder[]
+  /** 卸载目录：释放只读访问权限（重扫不保留） */
+  'mount:remove': (id: string) => void
   /** 保存二进制资产（base64）到工程相对路径，返回相对路径 */
   'project:saveAsset': (project: string, relPath: string, base64: string) => string
   /**

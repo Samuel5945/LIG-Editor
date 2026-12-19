@@ -1,4 +1,4 @@
-/** 素材投喂：从文件抽取纯文本（txt/md 直读；pdf 用 pdfjs-dist） */
+/** 素材投喂：从文件抽取纯文本（txt/md/html 直读；pdf 用 pdfjs-dist） */
 
 import * as pdfjs from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
@@ -13,7 +13,7 @@ export async function extractFileText(file: File): Promise<string> {
   if (name.endsWith('.pdf')) {
     text = await extractPdfText(await file.arrayBuffer())
   } else {
-    // txt / md / 其他文本类
+    // txt / md / html 等文本类直读全文
     text = await file.text()
   }
   text = text.trim()

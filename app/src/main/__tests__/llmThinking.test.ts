@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ net: { fetch: async () => ({}) } }))
 
-import { openaiThinkingParams } from '../llm'
+import { openaiOutputParams, openaiThinkingParams } from '../llm'
 import type { ProviderConfig } from '@shared/types'
 
 const provider = (textModel: string, baseUrl = 'https://x'): ProviderConfig =>
@@ -87,5 +87,18 @@ describe('openaiThinkingParams · thinking_type 兜底（未知 baseUrl 的 deep
 describe('openaiThinkingParams · 无 reasoning 声明', () => {
   it('（qwen3-max）不发思考参数，保持供应商默认', () => {
     expect(openaiThinkingParams(provider('qwen3-max'), { thinking: 'high' })).toEqual({})
+  })
+})
+
+describe('openaiOutputParams · 正常对话输出预算', () => {
+  it('目录已知用 maxOutput；未知模型给 16384，避免供应商默认值截断长文/工具参数', () => {
+    expect(openaiOutputParams(provider('deepseek-v4-flash', 'https://token.sensenova.cn/v1'))).toEqual({ max_tokens: 65_536 })
+    expect(openaiOutputParams(provider('custom-model'))).toEqual({ max_tokens: 16_384 })
+  })
+
+  it('GPT-5 / o 系使用 max_completion_tokens，不混发旧参数', () => {
+    expect(openaiOutputParams(provider('gpt-5.2'))).toEqual({ max_completion_tokens: 16_384 })
+    expect(openaiOutputParams(provider('o3'))).toEqual({ max_completion_tokens: 16_384 })
+    expect(openaiOutputParams(provider('gpt-4.1'))).toEqual({ max_tokens: 16_384 })
   })
 })

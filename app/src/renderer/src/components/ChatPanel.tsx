@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { confirmAction } from '../confirm'
 import { ToolLogCard, type ToolCardState } from './ToolLogCard'
 import { ReasoningBlock } from './ReasoningBlock'
+import { ChatAddMenu } from './ChatAddMenu'
 import { TOOL_LABELS } from '../copilot/toolLabels'
-import { Icon, type IconName } from '../ui/Icon'
+import { Icon } from '../ui/Icon'
 import { Button, Chip, FIELD_SHELL_CLS, IconButton, useFittingRow } from '../ui/primitives'
 import type {
   ChatMessage,
   ChatSessionMeta,
   ChatToolSchema,
   ContentPart,
+  MountedFolder,
   SkillInstallDirective,
   SkillResolveResult,
   ThinkingChoice,
@@ -18,7 +20,7 @@ import type {
   WebSearchResult
 } from '@shared/types'
 import { buildToolSchemas, inventoryFor, parseTextToolCalls } from '@shared/llmText'
-import { estimateTokens, hasImageInput, modelCapability, type ModelCapability } from '@shared/modelCatalog'
+import { hasImageInput, modelCapability, modelRequestKey, type ModelCapability } from '@shared/modelCatalog'
 import { expandWrapperCalls, normalizeToolArgs } from '@shared/toolArgs'
 import { extractInlineContent, parseSkillDirective } from '@shared/skillInstall'
 import { cardsPlainText, parseAccentDirective } from '@shared/cards'
@@ -38,28 +40,15 @@ function contentText(content: string | ContentPart[]): string {
   return content.filter((p) => p.type === 'text').map((p) => (p as { type: 'text'; text: string }).text).join('')
 }
 
-/** 按模型上下文窗口裁剪历史（预算取窗口一半，给回复和系统提示留空间）：
- * 只在 user 消息边界落刀——assistant(tool_calls) 与其后 tool 结果成组，从中间截断会被 API 拒收。
- * 无目录声明的模型（未知窗口）不裁剪，保持引入目录前的行为 */
-function trimHistory(msgs: ChatMessage[], cap: ModelCapability): ChatMessage[] {
-  if (!cap.contextWindow) return msgs
-  const budget = cap.contextWindow * 0.5
-  const hasSystem = msgs.length > 0 && msgs[0].role === 'system'
-  const head = hasSystem ? msgs.slice(0, 1) : []
-  const body = hasSystem ? msgs.slice(1) : msgs
-  const suffix: number[] = new Array(body.length + 1).fill(0)
-  for (let i = body.length - 1; i >= 0; i--) suffix[i] = suffix[i + 1] + estimateTokens(body[i].content)
-  if (suffix[0] <= budget) return msgs
-  for (let i = 0; i < body.length; i++) {
-    if (body[i].role === 'user' && suffix[i] <= budget) return [...head, ...body.slice(i)]
-  }
-  return msgs
-}
-
 // ---- chat-tools v1：对话副驾驶工具调用 ----
 
 const PUSH_TOOLS = ['push_draft', 'push_cards']
-const TOOL_ROUNDS_MAX = 6
+/** 最多 15 轮工具调用 + 1 轮文字收尾：覆盖「读目录/读多文件/写文章/设标题」这类完整任务 */
+const TOOL_ROUNDS_MAX = 16
+/** 连续 4 次失败才强制文字收尾；单轮中的其他独立调用照常执行 */
+const TOOL_FAILS_MAX = 4
+/** 单条工具结果进入模型历史的上限，避免一次大返回耗尽后续轮次的上下文 */
+const TOOL_RESULT_MAX_CHARS = 24_000
 
 /** 工具注册表缓存（静态，与供应商无关）+ 按「baseUrl|模型」记忆原生 tools 参数不被接受。
  *  两件事必须分开：模型不接受原生 tools ≠ 没有工具——文本协议（围栏/XML 标签）照样由本渲染层执行，
@@ -73,17 +62,6 @@ let nativeToolsRejected = ''
 let nativeProvenKey = ''
 // 上一次带原生 tools 试探的时刻：拒收后每隔一段时间自动再试一次（供应商可能后续支持）
 let nativeProbeAt = 0
-
-/** 当前文本模型标识：原生工具支持按它记忆，换供应商/换模型自动重新试探 */
-async function currentModelKey(): Promise<string> {
-  try {
-    const s = await window.api.invoke('settings:getLlm')
-    const p = s.providers.find((x: { id: string }) => x.id === s.textProviderId)
-    return p ? `${p.baseUrl}|${p.textModel}` : 'unknown'
-  } catch {
-    return 'unknown'
-  }
-}
 
 /** 工具清单（发给 API 的原生 tools 参数用；文本协议模式下同样靠它生成提示里的名单） */
 const schemaByName = new Map<string, unknown>()
@@ -151,54 +129,22 @@ function summarizeToolResult(r: { ok: boolean; result?: unknown; error?: string 
   return s || '（无返回内容）'
 }
 
-/** 工具守则：注入系统提示（当前工程 + 补丁优先 + 一次一个工具 + 围栏降级协议）。
+/** 工具卡仍展示短摘要；这里限制的是进入模型历史的全文。超出时明确告知模型改用小范围/分段读取。 */
+function limitToolResult(summary: string): string {
+  if (summary.length <= TOOL_RESULT_MAX_CHARS) return summary
+  return `${summary.slice(0, TOOL_RESULT_MAX_CHARS)}\n\n[工具结果已截断：原结果共 ${summary.length} 字符，仅向模型保留前 ${TOOL_RESULT_MAX_CHARS} 字符；请缩小查询范围或分段读取。]`
+}
+
+/** 工具守则：注入系统提示（当前工程 + 补丁优先 + 无依赖工具可并行 + 围栏降级协议）。
  *  inventory 由调用方按通路决定——原生 tools 能下发的模型不再重复列清单 */
 function toolsGuardrail(project: string | null, inventory: string): string {
-  return `\n\n<工具守则>\n${project ? `当前工程：「${project}」，涉及它的操作默认对它执行，但每个调用仍要显式带上 project=「${project}」。` : '当前未打开工程：需要工程参数时先 list_projects 查询，或先 create_project 立项再用它返回的工程名；写入类工具（write_article / patch_article / set_titles 等）一律要显式带 project，省略即失败。'}\n改正文优先用 patch_article（patches 传数组：[{"old":"原文唯一片段","new":"替换后文本"}]，old 须与正文逐字一致且全文唯一）；新写的整篇文章落成正文用 write_article（必须同时带 project 与 content），写前先读原文；已有正文的局部改动只用 patch_article，整篇重写或大幅调整走 article-update 围栏由作者在确认卡片里应用。\\n工程名照抄 list_projects / create_project 返回的 name 即可，标点变体（半角冒号、引号换成「」等）系统会自动归一匹配；名字里带奇怪标点时改传 dir（工程绝对路径）最稳。\n排版类请求分两层，两层常要连用：文本结构（分段、小标题、加粗、引用）用 patch_article，视觉参数（行距、字距、字体、段间距、引用形态、分隔线形态、加粗形态、圆角、内边距、表格样式、各类配色——set_theme 覆盖全部排版字段，键名与取值口径不确定就先调 get_guide 带 topic=theme 取字段表）用 set_theme；作者说「排版太挤」「不够醒目」「换个气质」时先看视觉层能不能解决，不要只动文字。\n作者要为某个分类设计整套排版主题 → 输出完整主题 JSON 调 save_theme_preset（accent 必填十六进制，其余字段按白名单口径给），保存即生效，该分类下的工程自动套用。\n工具返回里带 hint / ignoredKeys / unknownKeys 时（数值被夹取、键名不认识被忽略、只写入部分字段），必须把这些原样转述给用户，禁止把部分生效说成整套完成；用户给的值被改动过时，明确说出「你要的是 X，实际按 Y 生效」。\n一次只调用一个工具，等结果返回再决定下一步；结论要基于工具结果而非猜测。${inventory}\n用户想把你脑暴/撰写的内容落成工程：create_project（起简洁工程名）→ write_article 写入全文，完成后明确告知用户已落到哪个工程；只想存选题灵感时用 save_ideas。\n用户要大纲（从正文反推、整理或改写大纲）：忠实于现有正文结构提炼后调 save_outline 写 outline.md（# 标题为文章标题、## 为小节，节下一句说明）——大纲只落 outline.md，绝不改写 article.md；改大纲 ≠ 改正文，用户要改正文时才动 article。\n用户要爆款拆解/复盘（拆当前正文，或粘贴了一篇外部文章让你拆）：按六分区（标题与钩子/开头三行/结构骨架/情绪与节奏/选题与受众/可复用套路，末尾「- 骨架：」一行）输出报告并调 save_teardown 写 teardown.md——判断不了的维度如实写「看不出」；用户接着要借骨架写新文时，把骨架行转成大纲调 save_outline。\n工具结果未确认成功前，不得声称已完成写入；工具失败时按返回的原因改正参数再试一次，仍失败就如实说明哪一步没做成、需要用户补什么，不得说「已完成」。\n若无法原生调用工具，改用文本协议发起（每次一个）：\n\`\`\`tool-call\n{"name": "工具名", "arguments": { 参数 }}\n\`\`\`\n或 <tool_call><function=工具名><parameter=参数名>值（可多行）</parameter></function></tool_call>。\n</工具守则>`
+  return `\n\n<工具守则>\n${project ? `当前工程：「${project}」，涉及它的操作默认对它执行，但每个调用仍要显式带上 project=「${project}」。` : '当前未打开工程：需要工程参数时先 list_projects 查询，或先 create_project 立项再用它返回的工程名；写入类工具（write_article / patch_article / set_titles 等）一律要显式带 project，省略即失败。'}\n改正文优先用 patch_article（patches 传数组：[{"old":"原文唯一片段","new":"替换后文本"}]，old 须与正文逐字一致且全文唯一）；新写的整篇文章落成正文用 write_article（必须同时带 project 与 content），写前先读原文；已有正文的局部改动只用 patch_article，整篇重写或大幅调整走 article-update 围栏由作者在确认卡片里应用。\\n工程名照抄 list_projects / create_project 返回的 name 即可，标点变体（半角冒号、引号换成「」等）系统会自动归一匹配；名字里带奇怪标点时改传 dir（工程绝对路径）最稳。\n排版类请求分两层，两层常要连用：文本结构（分段、小标题、加粗、引用）用 patch_article，视觉参数（行距、字距、字体、段间距、引用形态、分隔线形态、加粗形态、圆角、内边距、表格样式、各类配色——set_theme 覆盖全部排版字段，键名与取值口径不确定就先调 get_guide 带 topic=theme 取字段表）用 set_theme；作者说「排版太挤」「不够醒目」「换个气质」时先看视觉层能不能解决，不要只动文字。\n作者要为某个分类设计整套排版主题 → 输出完整主题 JSON 调 save_theme_preset（accent 必填十六进制，其余字段按白名单口径给），保存即生效，该分类下的工程自动套用。\n工具返回里带 hint / ignoredKeys / unknownKeys 时（数值被夹取、键名不认识被忽略、只写入部分字段），必须把这些原样转述给用户，禁止把部分生效说成整套完成；用户给的值被改动过时，明确说出「你要的是 X，实际按 Y 生效」。\n没有依赖关系的工具调用可在同一轮并行发起（例如同时读取多个文件）；有先后依赖时等结果返回再决定下一步；结论要基于工具结果而非猜测。${inventory}\n用户想把你脑暴/撰写的内容落成工程：create_project（起简洁工程名）→ write_article 写入全文，完成后明确告知用户已落到哪个工程；只想存选题灵感时用 save_ideas。\n用户要大纲（从正文反推、整理或改写大纲）：忠实于现有正文结构提炼后调 save_outline 写 outline.md（# 标题为文章标题、## 为小节，节下一句说明）——大纲只落 outline.md，绝不改写 article.md；改大纲 ≠ 改正文，用户要改正文时才动 article。\n用户要爆款拆解/复盘（拆当前正文，或粘贴了一篇外部文章让你拆）：按六分区（标题与钩子/开头三行/结构骨架/情绪与节奏/选题与受众/可复用套路，末尾「- 骨架：」一行）输出报告并调 save_teardown 写 teardown.md——判断不了的维度如实写「看不出」；用户接着要借骨架写新文时，把骨架行转成大纲调 save_outline。\n工具结果未确认成功前，不得声称已完成写入；工具失败时按返回的原因改正参数再试一次，仍失败就如实说明哪一步没做成、需要用户补什么，不得说「已完成」。\n若无法原生调用工具，改用文本协议发起（每次一个）：\n\`\`\`tool-call\n{"name": "工具名", "arguments": { 参数 }}\n\`\`\`\n或 <tool_call><function=工具名><parameter=参数名>值（可多行）</parameter></function></tool_call>。\n</工具守则>`
 }
 
 /** 经主进程执行单个工具，返回给模型的文本结果（成功给内容/失败给原因） */
 async function runToolCall(tc: ToolCallInfo): Promise<string> {
   const r = await window.api.invoke('agent:callTool', tc.name, safeParseArgs(tc.arguments))
   return summarizeToolResult(r)
-}
-
-/**
- * 输入框内的工具胶囊（§5.9 输入区整合）：开启态主色软底。
- * `compact` 由胶囊行的单行测量给出——右栏窄到放不下「图标+文字」时退成纯图标胶囊
- * （名称留在 title 里），这样最后一只胶囊不会被右缘的发送键切掉一半。
- */
-function ToolPill({
-  icon,
-  on,
-  disabled,
-  compact,
-  onClick,
-  title,
-  children
-}: {
-  icon: IconName
-  on?: boolean
-  disabled?: boolean
-  compact?: boolean
-  onClick: () => void
-  title?: string
-  children: ReactNode
-}): ReactElement {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      aria-label={typeof children === 'string' ? children : undefined}
-      className={`inline-flex h-[26px] shrink-0 items-center justify-center gap-1.5 rounded-md text-[11.5px] transition-colors disabled:opacity-40 ${
-        compact ? 'w-[26px]' : 'px-2.5'
-      } ${on ? 'bg-accent/20 font-semibold text-accent' : 'text-ink-dim hover:bg-panel-3 hover:text-ink'}`}
-    >
-      <Icon name={icon} size={12} />
-      {!compact && children}
-    </button>
-  )
 }
 
 interface ChatPanelProps {
@@ -297,6 +243,11 @@ export default function ChatPanel({
   // 附件：图片（dataURL 走 vision）+ 文档（提取文本拼入消息）
   const [attachImages, setAttachImages] = useState<{ name: string; dataUrl: string }[]>([])
   const [attachDocs, setAttachDocs] = useState<{ name: string; text: string }[]>([])
+  // 挂载的本地文件夹（只读素材库）：主进程扫描生成项目速览，对话按需用 mounted_* 工具读取
+  // 与附件不同：挂载在会话内持续有效（每轮都注入速览），直到用户点 × 卸载
+  const [mounts, setMounts] = useState<MountedFolder[]>([])
+  // 会话内调用的 Skill（「＋」菜单里选）：有值时覆盖全局挂载的写作风格 Skill 注入系统提示
+  const [sessionSkill, setSessionSkill] = useState<{ name: string; content: string } | null>(null)
   const attachRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<(() => void) | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -375,6 +326,9 @@ export default function ChatPanel({
   // 会话级模型覆盖经 ref 进 send（send 的依赖里不放每次渲染重建的对象，同 capRef 模式）
   const modelReqRef = useRef<{ providerId: string; modelId: string } | null>(null)
   modelReqRef.current = selProvider && modelSel ? { providerId: selProvider.id, modelId: modelSel.modelId } : null
+  // 原生工具支持情况也按当前生效模型记账；不能用全局默认模型覆盖会话里实际选中的模型
+  const effProviderRef = useRef(effProvider)
+  effProviderRef.current = effProvider
 
   // ---- 会话列表 / 切换 ----
 
@@ -648,15 +602,36 @@ export default function ChatPanel({
             r.readAsDataURL(f)
           })
           setAttachImages((prev) => [...prev, { name: f.name, dataUrl }])
-        } else if (/\.(txt|md|pdf)$/i.test(f.name)) {
+        } else if (/\.(txt|md|pdf|html|htm)$/i.test(f.name)) {
           const text = await extractFileText(f)
           setAttachDocs((prev) => [...prev, { name: f.name, text }])
         } else {
-          onToast(`不支持的文件类型：${f.name}（仅图片 / txt / md / pdf）`)
+          onToast(`不支持的文件类型：${f.name}（仅图片 / txt / md / pdf / html）`)
         }
       }
     },
     [onToast]
+  )
+
+  /** 挂载本地文件夹：弹原生目录选择框 → 主进程只读扫描生成项目速览 */
+  const pickMount = useCallback(async () => {
+    try {
+      const m = await window.api.invoke('mount:pick')
+      if (!m) return
+      setMounts((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]))
+      onToast(`已挂载目录：${m.name}（可读文本 ${m.textFiles} 个，已生成项目速览）`)
+    } catch (err) {
+      onToast(`挂载失败：${err instanceof Error ? err.message : err}`)
+    }
+  }, [onToast])
+
+  /** 卸载目录：主进程释放只读访问权限，速览不再注入 */
+  const removeMount = useCallback(
+    (id: string) => {
+      window.api.invoke('mount:remove', id).catch(() => {})
+      setMounts((prev) => prev.filter((m) => m.id !== id))
+    },
+    []
   )
 
   const send = useCallback(
@@ -711,12 +686,25 @@ export default function ChatPanel({
       const docCtx = attachDocs.length > 0
         ? `<附件文档>\n${attachDocs.map((d) => `【${d.name}】\n${d.text}`).join('\n\n---\n\n')}\n</附件文档>\n`
         : ''
+      // 挂载目录：注入项目速览（限长），细节由模型调 mounted_* 工具按需读取
+      const mountCtx = mounts.length > 0
+        ? `<挂载目录>\n${mounts
+            .map(
+              (m) =>
+                `【${m.name}】${m.path}（扫描 ${m.scannedFiles} 个文件，可读文本 ${m.textFiles} 个${m.overviewTruncated || m.scanTruncated ? '，速览有截断' : ''}）\n${m.overview}`
+            )
+            .join('\n\n---\n\n')}\n</挂载目录>\n` +
+          `以上是用户挂载的本地文件夹（只读素材库，目录里只有文本/源码/文档可读，构建依赖目录、二进制、密钥类文件已被排除）。` +
+          `速览只给骨架；写文章或引用细节前，先用 mounted_list_dir / mounted_search_files / mounted_read_file 按需查看真实文件（path 用相对目录根的正斜杠路径），不要凭速览臆测。` +
+          `挂载目录里的内容会发送给当前模型供应商。\n`
+        : ''
       // 可见消息：文本 + 图片数量提示
-      const imgNote = attachImages.length > 0 ? ` [附 ${attachImages.length} 张图片]` : ''
+      const mountNote = mounts.length > 0 ? ` [挂载目录：${mounts.map((m) => m.name).join('、')}]` : ''
+      const imgNote = (attachImages.length > 0 ? ` [附 ${attachImages.length} 张图片]` : '') + mountNote
       const display = [...messages, { role: 'user', content: text + imgNote } as ChatMessage]
       setMessages([...display, { role: 'assistant', content: '' }])
       // API 消息：有图片时走多模态 ContentPart[]，否则纯文本
-      const textContent = `${ctx}${docCtx}${web.length > 0 ? `${webContext(web)}\n` : ''}${text}`
+      const textContent = `${ctx}${mountCtx}${docCtx}${web.length > 0 ? `${webContext(web)}\n` : ''}${text}`
       let apiContent: string | ContentPart[]
       if (attachImages.length > 0) {
         apiContent = [
@@ -733,7 +721,7 @@ export default function ChatPanel({
       // 工具通路全自动：清单注入的判据是「这个模型真的返回过原生 tool_calls」，不是「请求没报错」；
       // 被记为拒收后每 10 分钟再自动试一次原生（供应商可能后续支持），
       // 试错的那一次由循环里的静默重试兜住，用户不需要看到任何状态
-      const modelKey = await currentModelKey()
+      const modelKey = modelRequestKey(effProviderRef.current)
       const registry = await getToolRegistry()
       if (nativeToolsRejected === modelKey && Date.now() - nativeProbeAt > 600_000) resetNativeTools()
       const native = nativeToolsFor(registry, modelKey)
@@ -743,17 +731,17 @@ export default function ChatPanel({
         {
           role: 'system',
           content:
-            freeChatSystemPrompt(skill, { toolsAvailable: registry.length > 0 }) +
+            freeChatSystemPrompt(sessionSkill?.content ?? skill, { toolsAvailable: registry.length > 0 }) +
             toolsGuardrail(project, inventoryFor(registry, native, proven))
         },
         ...messages,
         apiUser
       ]
-      // 思考开关（null=模型目录默认）与历史裁剪：超窗口的旧消息按 user 边界成段丢弃
+      // 思考开关（null=模型目录默认）。完整历史交给主进程按窗口自动摘要，渲染层不再提前静默裁剪。
       const thinkingReq = thinkLevel === null ? undefined : thinkLevel
       // 会话级模型覆盖（ModelSelect 选中且供应商有效时非空）：随请求下发，不动全局默认
       const modelReq = modelReqRef.current
-      const history = [...trimHistory(api, cap)]
+      const history = [...api]
       // 工具循环（chat-tools v1）：读类静默 / 写类结果卡 / 推送确认卡；最多 TOOL_ROUNDS_MAX 轮
       const bubbleIdx = display.length
       const onDelta = (full: string): void => {
@@ -833,7 +821,7 @@ export default function ChatPanel({
           ).map((tc) => ({ ...tc, arguments: normalizeToolArgs(tc.arguments, schemaByName.get(tc.name)) }))
           lastText = textCalls.cleaned
           if (!roundCalls.length) break
-          // 模型要调工具：assistant(tool_calls) 入 API 历史，逐个按确认分层执行
+          // 模型要调工具：assistant(tool_calls) 入 API 历史；同轮无依赖调用并发执行，结果仍按调用顺序回填
           history.push({
             role: 'assistant',
             content: lastText || '',
@@ -843,36 +831,42 @@ export default function ChatPanel({
               function: { name: t.name, arguments: t.arguments }
             }))
           })
-          for (const tc of roundCalls) {
-            const cardIdx = addToolCard(tc)
-            if (PUSH_TOOLS.includes(tc.name)) {
-              // 外发动作：确认卡，用户点了才真正推送
-              const ok = await requestPushConfirm(tc)
-              if (!ok) {
+          const pending = roundCalls.map((tc) => ({ tc, cardIdx: addToolCard(tc) }))
+          // 推送是外发动作，逐个确认；其余只读/工程内工具不等待确认，可并行执行
+          const approvals = new Map<string, boolean>()
+          for (const { tc } of pending) {
+            if (PUSH_TOOLS.includes(tc.name)) approvals.set(tc.id, await requestPushConfirm(tc))
+          }
+          const results = await Promise.all(
+            pending.map(async ({ tc, cardIdx }) => {
+              if (PUSH_TOOLS.includes(tc.name) && !approvals.get(tc.id)) {
                 finishToolCard(cardIdx, false, '用户取消了推送')
-                history.push({ role: 'tool', tool_call_id: tc.id, content: '用户取消了推送。' })
-                continue
+                return { tc, summary: '用户取消了推送。', ok: false, countsAsFailure: false }
               }
+              const summary = limitToolResult(await runToolCall(tc))
+              const ok = !summary.startsWith('失败：')
+              finishToolCard(cardIdx, ok, summary)
+              // AI 生成的整套主题入库：立刻让 App 重拉自定义主题列表，
+              // 作者不用重开应用就能在该分类的调性下拉里看到它（新分类目录也会随 workspace:changed 出现）
+              if (ok && tc.name === 'save_theme_preset') onCustomThemesChanged?.()
+              if (ok && tc.name === 'save_outline') setOutlineSaved(true)
+              return { tc, summary, ok, countsAsFailure: !PUSH_TOOLS.includes(tc.name) }
+            })
+          )
+          for (const r of results) {
+            history.push({ role: 'tool', tool_call_id: r.tc.id, content: r.summary })
+            if (r.countsAsFailure) {
+              outcomes.set(r.tc.name, r.ok)
+              toolFails = r.ok ? 0 : toolFails + 1
             }
-            const summary = await runToolCall(tc)
-            const ok = !summary.startsWith('失败：')
-            finishToolCard(cardIdx, ok, summary)
-            // AI 生成的整套主题入库：立刻让 App 重拉自定义主题列表，
-            // 作者不用重开应用就能在该分类的调性下拉里看到它（新分类目录也会随 workspace:changed 出现）
-            if (ok && tc.name === 'save_theme_preset') onCustomThemesChanged?.()
-            if (ok && tc.name === 'save_outline') setOutlineSaved(true)
-            history.push({ role: 'tool', tool_call_id: tc.id, content: summary })
-            if (!PUSH_TOOLS.includes(tc.name)) outcomes.set(tc.name, ok)
-            // 连续两次工具失败：停止重试，让模型向用户询问缺失信息而不是死循环
-            toolFails = ok ? 0 : toolFails + 1
-            if (toolFails >= 2) {
-              history.push({
-                role: 'user',
-                content: '工具连续失败。请停止重试，直接向用户说明哪里出了问题、需要用户提供什么信息。'
-              })
-              forceTextOnly = true
-              break
-            }
+          }
+          // 单个失败不取消同轮其他调用；连续 4 次仍失败才停止，让模型说明缺什么而不是死循环
+          if (toolFails >= TOOL_FAILS_MAX) {
+            history.push({
+              role: 'user',
+              content: '工具已连续失败多次。请停止重试，直接向用户说明哪里出了问题、需要用户提供什么信息。'
+            })
+            forceTextOnly = true
           }
           if (round === TOOL_ROUNDS_MAX - 2) {
             // 下一轮到上限：要求模型文本总结，不再给工具
@@ -927,7 +921,7 @@ export default function ChatPanel({
         abortRef.current = null
       }
     },
-    [input, streaming, messages, skill, webOn, onToast, persist, resolveCard, buildContext, attachImages, attachDocs, format, onApplyAccent, onApplyArticleAccent, onCustomThemesChanged, cap, thinkLevel]
+    [input, streaming, messages, skill, sessionSkill, webOn, onToast, persist, resolveCard, buildContext, attachImages, attachDocs, mounts, format, onApplyAccent, onApplyArticleAccent, onCustomThemesChanged, cap, thinkLevel]
   )
 
   const abort = useCallback(() => abortRef.current?.(), [])
@@ -1294,8 +1288,23 @@ export default function ChatPanel({
       {/* 输入区（shrink-0：附件预览条再高也不许被压，消息区该让的是自己那一份高度） */}
       <div className="shrink-0 border-t border-panel-3 p-2">
         {/* 附件预览条 */}
-        {(attachImages.length > 0 || attachDocs.length > 0) && (
+        {/* 附件预览条 */}
+        {(attachImages.length > 0 || attachDocs.length > 0 || mounts.length > 0) && (
           <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+            {mounts.map((m) => (
+              <span
+                key={`mount-${m.id}`}
+                title={`挂载目录：${m.path}\n只读素材库（扫描 ${m.scannedFiles} 个文件，可读文本 ${m.textFiles} 个）；源码内容会发送给模型供应商`}
+                className="inline-flex items-center gap-1 rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[10px] text-ink"
+              >
+                <Icon name="folder" size={12} className="text-accent" />
+                {m.name.length > 14 ? m.name.slice(0, 14) + '…' : m.name}
+                <span className="text-ink-dim">· {m.textFiles} 文件</span>
+                <button onClick={() => removeMount(m.id)} title="卸载此目录" className="text-st-bad">
+                  <Icon name="x" size={10} />
+                </button>
+              </span>
+            ))}
             {attachImages.map((img, i) => (
               <span key={`img-${i}`} className="relative inline-block">
                 <img src={img.dataUrl} alt={img.name} className="h-10 w-10 rounded border border-panel-3 object-cover" />
@@ -1335,47 +1344,69 @@ export default function ChatPanel({
           ref={attachRef}
           type="file"
           multiple
-          accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.pdf"
+          accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.pdf,.html,.htm"
           className="hidden"
           onChange={(e) => { void addAttachments(e.target.files); e.target.value = '' }}
         />
         {/* 工具胶囊行与上方文字同一 12px 列；发送/停止键在滚动区外面，永远点得到。
-            右栏窄到放不下「图标+文字」时整行退成纯图标胶囊（§4 长标签降级同一套规则），
-            名称留在 title 与 aria-label 里——这样最后一只「上下文」不会再被发送键切掉一半。
-            行首第一个是「附件」，行内不展示模型目录能力徽章（上下文/读图/思考） */}
+            左起「＋」菜单（附件 / 挂载目录 / 调用 Skill / 联网 / 上下文），已开启项以可点取消的胶囊展示；
+            「＋」与开启胶囊在窄栏可收缩，模型×思考统一浮层始终留在行内 */}
         <div className="flex min-w-0 items-center gap-1 px-3 pb-2.5">
+          <ChatAddMenu
+            onAttach={() => attachRef.current?.click()}
+            onMountFolder={() => void pickMount()}
+            webOn={webOn}
+            onToggleWeb={() => setWebOn((v) => !v)}
+            ctxOn={ctxOn}
+            ctxAvailable={!!project}
+            onToggleCtx={() => setCtxOn((v) => !v)}
+            activeSkillName={sessionSkill?.name ?? null}
+            onSkillChange={setSessionSkill}
+            onToast={onToast}
+          />
           <div ref={pillsRow.ref} data-overflow={pillsRow.overflow ? '1' : '0'} className="chip-row flex min-w-0 flex-1 items-center gap-1">
-            <ToolPill
-              compact={pillsRow.narrow}
-              icon="clip"
-              onClick={() => attachRef.current?.click()}
-              title={
-                cap.inputModalities && !hasImageInput(cap)
-                  ? '当前模型不支持读图（vision），仅可附带文档（提取文本）'
-                  : '附带图片（走 vision）或文档（提取文本）'
-              }
-            >
-              附件
-            </ToolPill>
-            <ToolPill
-              compact={pillsRow.narrow}
-              on={webOn}
-              icon="globe"
-              onClick={() => setWebOn((v) => !v)}
-              title="联网搜索：开启后每轮先搜索再回答（时效性问题建议开）"
-            >
-              联网
-            </ToolPill>
-            <ToolPill
-              compact={pillsRow.narrow}
-              on={ctxOn && !!project}
-              disabled={!project}
-              icon="book"
-              onClick={() => setCtxOn((v) => !v)}
-              title="工程上下文：开启后每轮自动附带当前正文/贴图文案，AI 能直接回答内容相关问题"
-            >
-              上下文
-            </ToolPill>
+            {sessionSkill && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSessionSkill(null)
+                  onToast(`已取消调用 Skill：${sessionSkill.name}`)
+                }}
+                title={`当前对话已调用 Skill：${sessionSkill.name}（点击取消）`}
+                aria-label={`取消调用 Skill：${sessionSkill.name}`}
+                className="inline-flex h-[26px] max-w-[150px] shrink-0 items-center gap-1 rounded-md bg-accent/15 px-2 text-[11.5px] font-semibold text-accent transition-colors hover:bg-accent/25"
+              >
+                <Icon name="sparkles" size={12} className="shrink-0" />
+                <span className="truncate">{sessionSkill.name}</span>
+                <Icon name="x" size={10} className="shrink-0" />
+              </button>
+            )}
+            {webOn && (
+              <button
+                type="button"
+                onClick={() => setWebOn(false)}
+                title="联网搜索已开启（点击关闭）"
+                aria-label="关闭联网搜索"
+                className="inline-flex h-[26px] shrink-0 items-center gap-1 rounded-md bg-accent/15 px-2 text-[11.5px] font-semibold text-accent transition-colors hover:bg-accent/25"
+              >
+                <Icon name="globe" size={12} />
+                {!pillsRow.narrow && '联网'}
+                <Icon name="x" size={10} />
+              </button>
+            )}
+            {ctxOn && project && (
+              <button
+                type="button"
+                onClick={() => setCtxOn(false)}
+                title="工程上下文已开启（点击关闭）"
+                aria-label="关闭工程上下文"
+                className="inline-flex h-[26px] shrink-0 items-center gap-1 rounded-md bg-accent/15 px-2 text-[11.5px] font-semibold text-accent transition-colors hover:bg-accent/25"
+              >
+                <Icon name="book" size={12} />
+                {!pillsRow.narrow && '上下文'}
+                <Icon name="x" size={10} />
+              </button>
+            )}
             {/* 模型 × 思考统一浮层（ZCode 形态）：供应商行→子菜单、模型列表（视觉徽章+✓）、
                 底部思考强度渐变滑杆；Ctrl+T 循环档位。始终可点，不影响其他面板 */}
             <ModelThinkingPill

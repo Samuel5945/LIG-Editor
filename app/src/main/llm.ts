@@ -10,7 +10,7 @@ import type {
 } from '@shared/types'
 import { accumulateToolCalls, parseOpenAiStreamLine } from '@shared/llmText'
 import { knownImageModels } from '@shared/providerSites'
-import { classifyModels, estimateTokens, modelCapability } from '@shared/modelCatalog'
+import { classifyModels, estimateMessageTokens, modelCapability } from '@shared/modelCatalog'
 import { broadcast } from './ipc'
 import { getLlmSettings, getTextProvider, saveProviderModels } from './settingsStore'
 import { anthropicChatComplete, anthropicChatStart, anthropicTestProvider } from './llmAnthropic'
@@ -88,6 +88,15 @@ export function openaiThinkingParams(
   return {}
 }
 
+/** 正常对话的输出预算：目录已知用 maxOutput，未知给 16384，避免供应商默认值把长文/工具参数截断。
+ * GPT-5 与 o 系使用 max_completion_tokens；测试连接与摘要等内部短请求仍使用自己的小预算。 */
+export function openaiOutputParams(provider: ProviderConfig): Record<string, unknown> {
+  const maxOutput = modelCapability(provider, provider.textModel).maxOutput ?? 16_384
+  return /^(?:gpt-5|o\d)/i.test(provider.textModel)
+    ? { max_completion_tokens: maxOutput }
+    : { max_tokens: maxOutput }
+}
+
 // ---- 上下文自动压缩 ----
 
 /** 从消息 content 提取纯文本（压缩/transcript 用） */
@@ -150,14 +159,14 @@ async function summarizeMessages(provider: ProviderConfig, old: ChatMessage[], s
 async function compactMessages(provider: ProviderConfig, messages: ChatMessage[], signal?: AbortSignal): Promise<ChatMessage[]> {
   const cap = modelCapability(provider, provider.textModel)
   if (!cap.contextWindow) return messages
-  const total = messages.reduce((s, m) => s + estimateTokens(m.content), 0)
+  const total = messages.reduce((s, m) => s + estimateMessageTokens(m), 0)
   if (total <= cap.contextWindow * 0.7) return messages
   const hasSystem = messages.length > 0 && messages[0].role === 'system'
   const head = hasSystem ? messages.slice(0, 1) : []
   const body = hasSystem ? messages.slice(1) : messages
   // 与截断同一落刀规则：只从 user 消息处切，assistant(tool_calls) 与其后 tool 结果成组不被拆散
   const suffix: number[] = new Array(body.length + 1).fill(0)
-  for (let i = body.length - 1; i >= 0; i--) suffix[i] = suffix[i + 1] + estimateTokens(body[i].content)
+  for (let i = body.length - 1; i >= 0; i--) suffix[i] = suffix[i + 1] + estimateMessageTokens(body[i])
   let cut = 0
   for (let i = 0; i < body.length; i++) {
     if (body[i].role === 'user' && suffix[i] <= cap.contextWindow * 0.35) {
@@ -328,7 +337,7 @@ export async function chatComplete(messages: ChatMessage[], timeoutMs = 300_000)
   const res = await net.fetch(chatUrl(provider.baseUrl), {
     method: 'POST',
     headers: authHeaders(provider.apiKey),
-    body: JSON.stringify({ model: provider.textModel, messages: send }),
+    body: JSON.stringify({ model: provider.textModel, messages: send, ...openaiOutputParams(provider) }),
     signal: AbortSignal.timeout(timeoutMs)
   })
   if (!res.ok) throw new Error(friendlyHttpError(res.status, (await res.text()).slice(0, 300)))
@@ -384,6 +393,7 @@ export async function chatStart(
         model: provider.textModel,
         messages: send,
         stream: true,
+        ...openaiOutputParams(provider),
         ...openaiThinkingParams(provider, options),
         ...(options?.tools?.length ? { tools: options.tools, tool_choice: 'auto' } : {})
       }),
