@@ -20,7 +20,7 @@ import type {
   WebSearchResult
 } from '@shared/types'
 import { buildToolSchemas, inventoryFor, parseTextToolCalls } from '@shared/llmText'
-import { hasImageInput, modelCapability, modelRequestKey, type ModelCapability } from '@shared/modelCatalog'
+import { hasImageInput, modelCapability, modelRequestKey, shouldAttemptNativeTools, type ModelCapability } from '@shared/modelCatalog'
 import { expandWrapperCalls, normalizeToolArgs } from '@shared/toolArgs'
 import { extractInlineContent, parseSkillDirective } from '@shared/skillInstall'
 import { cardsPlainText, parseAccentDirective } from '@shared/cards'
@@ -77,9 +77,9 @@ async function getToolRegistry(): Promise<ChatToolSchema[]> {
   return cachedChatTools ?? []
 }
 
-/** 该模型是否还能发原生 tools */
-function nativeToolsFor(all: ChatToolSchema[], modelKey: string): ChatToolSchema[] {
-  return nativeToolsRejected && nativeToolsRejected === modelKey ? [] : all
+/** 该模型是否还能发原生 tools：目录明确 false 直接文本协议，否则保留逐模型探测/拒收记忆 */
+function nativeToolsFor(all: ChatToolSchema[], modelKey: string, cap: ModelCapability): ChatToolSchema[] {
+  return shouldAttemptNativeTools(cap) && (!nativeToolsRejected || nativeToolsRejected !== modelKey) ? all : []
 }
 
 /** 供应商拒绝 tools 参数（报错带 tool 字样）：只记当前这个模型 */
@@ -253,7 +253,7 @@ export default function ChatPanel({
   const listRef = useRef<HTMLDivElement>(null)
   const sessionCreatedRef = useRef<string | null>(null)
   // 当前文本供应商：思考开关/读图 gating/能力徽章/上下文裁剪都按它的模型目录声明走
-  const [textProvider, setTextProvider] = useState<{ name: string; baseUrl: string; textModel: string } | null>(null)
+  const [textProvider, setTextProvider] = useState<{ name: string; baseUrl: string; textModel: string; api?: ProviderConfig['api'] } | null>(null)
   // 全量供应商（ModelSelect 分组列已填 Key 的供应商与其模型缓存；llmChanged 时刷新）
   const [llmAll, setLlmAll] = useState<{ providers: ProviderConfig[]; textProviderId: string | null } | null>(null)
   // 会话级模型覆盖（ModelSelect 按会话记忆）：null = 跟随全局默认
@@ -279,7 +279,7 @@ export default function ChatPanel({
         .then((s) => {
           setLlmAll({ providers: s.providers, textProviderId: s.textProviderId })
           const p = s.providers.find((x) => x.id === s.textProviderId) ?? s.providers[0] ?? null
-          setTextProvider(p ? { name: p.name, baseUrl: p.baseUrl, textModel: p.textModel } : null)
+          setTextProvider(p ? { name: p.name, baseUrl: p.baseUrl, textModel: p.textModel, api: p.api } : null)
         })
         .catch(() => {})
     }
@@ -723,7 +723,7 @@ export default function ChatPanel({
       const modelKey = modelRequestKey(effProviderRef.current)
       const registry = await getToolRegistry()
       if (nativeToolsRejected === modelKey && Date.now() - nativeProbeAt > 600_000) resetNativeTools()
-      const native = nativeToolsFor(registry, modelKey)
+      const native = nativeToolsFor(registry, modelKey, capRef.current)
       if (native.length) nativeProbeAt = Date.now()
       const proven = nativeProven(modelKey)
       const api: ChatMessage[] = [

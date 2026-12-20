@@ -89,18 +89,73 @@ const DASHSCOPE_MODELS: CatalogEntry[] = [
   { match: /^qwen-flash/, cap: { contextWindow: 1_000_000, maxOutput: 32_768, inputModalities: ['text'], reasoning: { defaultOn: true, openaiParam: 'enable_thinking' }, supportsTools: true } }
 ]
 
+// ---- 主流文本模型家族：官方同步 API 的稳定档位，不把 beta 窗口/输出当成默认可用 ----
+const OPENAI_EFFORT_REASONING: NonNullable<ModelCapability['reasoning']> = {
+  openaiParam: 'reasoning_effort',
+  defaultOn: true,
+  levels: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']
+}
+const CLAUDE_THINKING: NonNullable<ModelCapability['reasoning']> = {
+  defaultOn: false,
+  levels: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+}
+const TEXT_AND_IMAGE: NonNullable<ModelCapability['inputModalities']> = ['text', 'image']
+
+const OPENAI_MODELS: CatalogEntry[] = [
+  { match: /^gpt-5\.[45](?:-mini|-nano)/, cap: { contextWindow: 400_000, maxOutput: 128_000, inputModalities: TEXT_AND_IMAGE, supportsTools: true, reasoning: OPENAI_EFFORT_REASONING } },
+  { match: /^gpt-5\.[45]/, cap: { contextWindow: 1_000_000, maxOutput: 128_000, inputModalities: TEXT_AND_IMAGE, supportsTools: true, reasoning: OPENAI_EFFORT_REASONING } },
+  { match: /^gpt-5/, cap: { contextWindow: 400_000, maxOutput: 128_000, inputModalities: TEXT_AND_IMAGE, supportsTools: true, reasoning: OPENAI_EFFORT_REASONING } },
+  { match: /^o(?:1|3|4)/, cap: { contextWindow: 200_000, maxOutput: 100_000, inputModalities: TEXT_AND_IMAGE, supportsTools: true, reasoning: { openaiParam: 'reasoning_effort', defaultOn: true, levels: ['low', 'medium', 'high'] } } },
+  { match: /^gpt-4\.1/, cap: { contextWindow: 1_000_000, maxOutput: 32_768, inputModalities: TEXT_AND_IMAGE, supportsTools: true } },
+  { match: /^gpt-4o/, cap: { contextWindow: 128_000, maxOutput: 16_384, inputModalities: TEXT_AND_IMAGE, supportsTools: true } },
+  { match: /^gpt-4-turbo/, cap: { contextWindow: 128_000, maxOutput: 4096, inputModalities: TEXT_AND_IMAGE, supportsTools: true } }
+]
+
+const ANTHROPIC_MODELS: CatalogEntry[] = [
+  // Opus 4.7 是 adaptive thinking；当前适配器只实现 extended thinking，不能误发 thinking.budget_tokens
+  { match: /^claude-opus-4[.-]7/, cap: { contextWindow: 1_000_000, maxOutput: 128_000, inputModalities: TEXT_AND_IMAGE, supportsTools: true } },
+  { match: /^claude-opus-4[.-]6/, cap: { contextWindow: 1_000_000, maxOutput: 128_000, inputModalities: TEXT_AND_IMAGE, supportsTools: true, reasoning: CLAUDE_THINKING } },
+  { match: /^claude-sonnet-4[.-]6/, cap: { contextWindow: 1_000_000, maxOutput: 64_000, inputModalities: TEXT_AND_IMAGE, supportsTools: true, reasoning: CLAUDE_THINKING } },
+  { match: /^claude-haiku-4[.-]5/, cap: { contextWindow: 200_000, maxOutput: 64_000, inputModalities: TEXT_AND_IMAGE, supportsTools: true, reasoning: CLAUDE_THINKING } },
+  { match: /^claude-sonnet-(?:4|3[.-]7)/, cap: { contextWindow: 200_000, maxOutput: 64_000, inputModalities: TEXT_AND_IMAGE, supportsTools: true, reasoning: CLAUDE_THINKING } },
+  { match: /^claude-opus-4/, cap: { contextWindow: 200_000, maxOutput: 32_768, inputModalities: TEXT_AND_IMAGE, supportsTools: true, reasoning: CLAUDE_THINKING } },
+  { match: /^claude-3[.-]5-sonnet/, cap: { contextWindow: 200_000, maxOutput: 8192, inputModalities: TEXT_AND_IMAGE, supportsTools: true } },
+  { match: /^claude-3/, cap: { contextWindow: 200_000, maxOutput: 4096, inputModalities: TEXT_AND_IMAGE, supportsTools: true } }
+]
+
+const GEMINI_MODELS: CatalogEntry[] = [
+  { match: /^gemini-4/, cap: { contextWindow: 1_000_000, maxOutput: 65_536, inputModalities: TEXT_AND_IMAGE, supportsTools: true } },
+  { match: /^gemini-3/, cap: { contextWindow: 1_000_000, maxOutput: 65_536, inputModalities: TEXT_AND_IMAGE, supportsTools: true } },
+  { match: /^gemini-2[.-]5/, cap: { contextWindow: 1_000_000, maxOutput: 65_536, inputModalities: TEXT_AND_IMAGE, supportsTools: true } },
+  { match: /^gemini-2[.-]0/, cap: { contextWindow: 1_000_000, maxOutput: 8192, inputModalities: TEXT_AND_IMAGE, supportsTools: true } },
+  { match: /^gemini-1[.-]5-pro/, cap: { contextWindow: 2_000_000, maxOutput: 8192, inputModalities: TEXT_AND_IMAGE, supportsTools: true } },
+  { match: /^gemini-1[.-]5/, cap: { contextWindow: 1_000_000, maxOutput: 8192, inputModalities: TEXT_AND_IMAGE, supportsTools: true } }
+]
+
+const withoutReasoning = (entries: CatalogEntry[]): CatalogEntry[] =>
+  entries.map((e) => ({ match: e.match, cap: { ...e.cap, reasoning: undefined } }))
+const OPENAI_GATEWAY_MODELS = withoutReasoning(OPENAI_MODELS)
+const ANTHROPIC_GATEWAY_MODELS = withoutReasoning(ANTHROPIC_MODELS)
+
 function tableForProvider(baseUrl: string): CatalogEntry[] {
   const url = baseUrl.toLowerCase()
   if (url.includes('sensenova.cn')) return SENSENOVA_MODELS
   if (url.includes('dashscope.aliyuncs.com')) return DASHSCOPE_MODELS
+  if (url.includes('api.openai.com')) return OPENAI_MODELS
+  if (url.includes('api.anthropic.com')) return ANTHROPIC_MODELS
+  if (url.includes('generativelanguage.googleapis.com')) return GEMINI_MODELS
   return []
 }
 
 /** 未知供应商时按模型名前缀跨表兜底（qwen/deepseek/kimi/glm 系模型能力大体随模型本体）。
  *  deepseek/glm/kimi 兜底成 thinking_type 开关而非商汤的 effort 全档：这些家族的官方 API 不认
  *  reasoning_effort，硬发 400；只有商汤 token 网关（tableForProvider 命中）实测收全档 */
-function tableForModelId(modelId: string): CatalogEntry[] | null {
+function tableForModelId(modelId: string, api?: ProviderConfig['api']): CatalogEntry[] | null {
   if (/^qwen/.test(modelId)) return DASHSCOPE_MODELS
+  // OpenAI 官方思考字段不是所有网关都实现；跨供应商只继承确定与协议无关的能力
+  if (/^(?:gpt-|o\d)/.test(modelId)) return OPENAI_GATEWAY_MODELS
+  if (/^gemini-/.test(modelId)) return GEMINI_MODELS
+  if (/^claude-/.test(modelId)) return api === 'anthropic-messages' ? ANTHROPIC_MODELS : ANTHROPIC_GATEWAY_MODELS
   if (/^(?:deepseek|kimi|sensenova|glm)/.test(modelId)) {
     return SENSENOVA_MODELS.map((e) =>
       e.cap.reasoning
@@ -111,10 +166,10 @@ function tableForModelId(modelId: string): CatalogEntry[] | null {
   return null
 }
 
-export function modelCapability(provider: Pick<ProviderConfig, 'baseUrl'>, modelId: string): ModelCapability {
+export function modelCapability(provider: Pick<ProviderConfig, 'baseUrl'> & { api?: ProviderConfig['api'] }, modelId: string): ModelCapability {
   const entry = tableForProvider(provider.baseUrl)?.find((e) => e.match.test(modelId))
   if (entry) return entry.cap
-  const fallback = tableForModelId(modelId)?.find((e) => e.match.test(modelId))
+  const fallback = tableForModelId(modelId, provider.api)?.find((e) => e.match.test(modelId))
   return fallback?.cap ?? {}
 }
 
@@ -146,6 +201,12 @@ export function contextBadge(cap: ModelCapability): string {
 
 export function hasImageInput(cap: ModelCapability): boolean {
   return cap.inputModalities?.includes('image') ?? false
+}
+
+/** 原生工具请求策略：仅目录明确 false 时直接走文本协议；true 与未知都允许尝试。
+ * 未知不能擅自禁用，true 也仍要等真实 tool_calls 验证后才停止注入文本清单（聚合网关可能静默忽略 tools）。 */
+export function shouldAttemptNativeTools(cap: Pick<ModelCapability, 'supportsTools'>): boolean {
+  return cap.supportsTools !== false
 }
 
 /** 当前生效模型的身份：原生工具支持情况按它记账，不能用全局默认模型替代会话覆盖模型 */

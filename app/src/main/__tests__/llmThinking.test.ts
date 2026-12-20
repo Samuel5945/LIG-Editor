@@ -84,6 +84,16 @@ describe('openaiThinkingParams · thinking_type 兜底（未知 baseUrl 的 deep
   })
 })
 
+describe('openaiThinkingParams · OpenAI 官方与第三方网关', () => {
+  it('官方 GPT-5.5 直达 effort；同名网关模型不强发官方专属参数', () => {
+    const official = provider('gpt-5.5', 'https://api.openai.com/v1')
+    const proxied = provider('gpt-5.5', 'https://gateway.example.com/v1')
+    expect(openaiThinkingParams(official, { thinking: 'high' })).toEqual({ reasoning_effort: 'high' })
+    expect(openaiThinkingParams(official, { thinking: 'none' })).toEqual({ reasoning_effort: 'none' })
+    expect(openaiThinkingParams(proxied, { thinking: 'high' })).toEqual({})
+  })
+})
+
 describe('openaiThinkingParams · 无 reasoning 声明', () => {
   it('（qwen3-max）不发思考参数，保持供应商默认', () => {
     expect(openaiThinkingParams(provider('qwen3-max'), { thinking: 'high' })).toEqual({})
@@ -96,9 +106,9 @@ describe('openaiOutputParams · 正常对话输出预算', () => {
     expect(openaiOutputParams(provider('custom-model'))).toEqual({ max_tokens: 16_384 })
   })
 
-  it('GPT-5 / o 系使用 max_completion_tokens，不混发旧参数', () => {
-    expect(openaiOutputParams(provider('gpt-5.2'))).toEqual({ max_completion_tokens: 16_384 })
-    expect(openaiOutputParams(provider('o3'))).toEqual({ max_completion_tokens: 16_384 })
-    expect(openaiOutputParams(provider('gpt-4.1'))).toEqual({ max_tokens: 16_384 })
+  it('GPT-5 / o 系使用 max_completion_tokens，并按目录给预算，不混发旧参数', () => {
+    expect(openaiOutputParams(provider('gpt-5.2'))).toEqual({ max_completion_tokens: 128_000 })
+    expect(openaiOutputParams(provider('o3'))).toEqual({ max_completion_tokens: 100_000 })
+    expect(openaiOutputParams(provider('gpt-4.1'))).toEqual({ max_tokens: 32_768 })
   })
 })

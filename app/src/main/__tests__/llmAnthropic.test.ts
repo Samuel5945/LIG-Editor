@@ -72,6 +72,14 @@ describe('toAnthropicBody · 思考预算与输出上限', () => {
     expect(bodyOf(p, [{ role: 'user', content: 'hi' }], 'none').thinking).toEqual({ type: 'disabled' })
   })
 
+  it('目录明确不支持 extended thinking 的 Claude 不接受残留高档位', () => {
+    for (const model of ['claude-opus-4-7', 'claude-3-5-sonnet-20241022']) {
+      const body = bodyOf(provider('https://api.anthropic.com/v1', model), [{ role: 'user', content: 'hi' }], 'high')
+      expect(body.thinking).toBeUndefined()
+      expect(body.max_tokens).toBeGreaterThan(4096)
+    }
+  })
+
   it('官方目录外模型：high 给 8192 推理预算，未知输出上限提升到 16384', () => {
     const body = bodyOf(provider('https://api.anthropic.com/v1'), [{ role: 'user', content: 'hi' }], 'high')
     expect(body.thinking).toEqual({ type: 'enabled', budget_tokens: 8192 })

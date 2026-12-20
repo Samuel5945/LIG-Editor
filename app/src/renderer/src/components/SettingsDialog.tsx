@@ -265,7 +265,7 @@ export default function SettingsDialog({ onClose, appearance, onOpenIntegration 
   const capLabel = (id: string): string => {
     if (!provider) return ''
     const c = modelCapability(provider, id)
-    const parts = [contextBadge(c), hasImageInput(c) ? '读图' : '', c.reasoning ? '思考' : ''].filter(Boolean)
+    const parts = [contextBadge(c), hasImageInput(c) ? '读图' : '', c.reasoning ? '思考' : '', c.supportsTools ? '工具' : ''].filter(Boolean)
     return parts.length ? `（${parts.join('·')}）` : ''
   }
 

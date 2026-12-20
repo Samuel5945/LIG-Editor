@@ -81,8 +81,11 @@ export function toAnthropicBody(
     requestedThinking === undefined || requestedThinking === null
       ? (cap.reasoning?.defaultOn ?? false)
       : requestedThinking !== false && requestedThinking !== 'none'
-  // 目录外的官方 Claude 也允许用户显式开思考；默认不擅自开启，避免旧模型收到不支持的参数
-  const thinkingParamAllowed = Boolean(cap.reasoning) || (official && requestedThinking !== undefined && requestedThinking !== null)
+  // 目录明确不支持 extended thinking 的旧 Claude / adaptive-only Claude 禁止残留档位误发；
+  // 目录外官方新型号仍允许用户显式探测，默认不擅自开启。
+  const knownWithoutThinking = cap.contextWindow !== undefined && !cap.reasoning
+  const thinkingParamAllowed =
+    !knownWithoutThinking && (Boolean(cap.reasoning) || (official && requestedThinking !== undefined && requestedThinking !== null))
   const thinkingBudget = official ? officialThinkingBudget(requestedThinking) : GATEWAY_THINKING_BUDGET
   const maxOut = cap.maxOutput ?? (official ? 16_384 : 8192)
 
@@ -106,7 +109,7 @@ export function toAnthropicBody(
       continue
     }
     const blocks: Record<string, unknown>[] = []
-    if (msg.role === 'assistant' && thinkingWanted) {
+    if (msg.role === 'assistant' && thinkingWanted && thinkingParamAllowed) {
       for (const block of msg.thinkingBlocks ?? []) {
         if (block.signature) blocks.push({ type: 'thinking', thinking: block.thinking, signature: block.signature })
       }
