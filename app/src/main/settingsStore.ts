@@ -165,6 +165,7 @@ export function getLlmSettings(): LlmSettings & { keyStorage: KeyStorage } {
         imageModel: p.imageModel,
         imageApi: migrateImageApi(p.imageApi, p.baseUrl),
         api: p.api,
+        modelCapabilities: p.modelCapabilities,
         models: p.models,
         shownModels: p.shownModels
       })),
@@ -216,6 +217,7 @@ export function setLlmSettings(settings: LlmSettings): void {
         imageModel: p.imageModel,
         imageApi: p.imageApi,
         api: p.api,
+        modelCapabilities: p.modelCapabilities,
         models,
         shownModels: p.shownModels ?? diskShown[p.id],
         ...encryptKey(p.apiKey)

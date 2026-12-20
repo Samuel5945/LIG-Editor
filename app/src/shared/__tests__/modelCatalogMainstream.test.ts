@@ -57,4 +57,50 @@ describe('主流模型能力目录', () => {
     expect(shouldAttemptNativeTools({ supportsTools: true })).toBe(true)
     expect(shouldAttemptNativeTools({})).toBe(true)
   })
+
+  it('第三方 Claude 按实际协议决定是否开放 extended thinking', () => {
+    const native = modelCapability({ baseUrl: gateway, api: 'anthropic-messages' }, 'claude-sonnet-4-5')
+    const openaiCompat = modelCapability({ baseUrl: gateway, api: 'openai-chat-completions' }, 'claude-sonnet-4-5')
+    expect(native.reasoning).toBeDefined()
+    expect(openaiCompat.reasoning).toBeUndefined()
+    expect(openaiCompat.contextWindow).toBe(200_000)
+  })
+})
+
+describe('模型能力手动覆盖', () => {
+  it('目录外模型获得窗口、输出、读图与文本工具能力', () => {
+    const cap = modelCapability(
+      {
+        baseUrl: gateway,
+        modelCapabilities: { 'future-model': { contextWindow: 262_144, maxOutput: 32_768, vision: true, supportsTools: false } }
+      },
+      'future-model'
+    )
+    expect(cap.contextWindow).toBe(262_144)
+    expect(cap.maxOutput).toBe(32_768)
+    expect(hasImageInput(cap)).toBe(true)
+    expect(shouldAttemptNativeTools(cap)).toBe(false)
+  })
+
+  it('已知模型只覆盖指定字段，其余目录声明保留', () => {
+    const cap = modelCapability(
+      { baseUrl: openai, modelCapabilities: { 'gpt-5.5': { maxOutput: 32_768, vision: false } } },
+      'gpt-5.5'
+    )
+    expect(cap.contextWindow).toBe(1_000_000)
+    expect(cap.maxOutput).toBe(32_768)
+    expect(cap.reasoning?.openaiParam).toBe('reasoning_effort')
+    expect(cap.supportsTools).toBe(true)
+    expect(hasImageInput(cap)).toBe(false)
+  })
+
+  it('覆盖按模型隔离，非法 token 值不生效', () => {
+    const provider = {
+      baseUrl: gateway,
+      modelCapabilities: { 'model-a': { contextWindow: 100, maxOutput: Number.NaN, vision: true } }
+    }
+    expect(modelCapability(provider, 'model-a').contextWindow).toBeUndefined()
+    expect(modelCapability(provider, 'model-a').maxOutput).toBeUndefined()
+    expect(modelCapability(provider, 'model-b').inputModalities).toBeUndefined()
+  })
 })

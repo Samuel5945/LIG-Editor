@@ -166,11 +166,24 @@ function tableForModelId(modelId: string, api?: ProviderConfig['api']): CatalogE
   return null
 }
 
-export function modelCapability(provider: Pick<ProviderConfig, 'baseUrl'> & { api?: ProviderConfig['api'] }, modelId: string): ModelCapability {
+export function modelCapability(
+  provider: Pick<ProviderConfig, 'baseUrl'> & { api?: ProviderConfig['api']; modelCapabilities?: ProviderConfig['modelCapabilities'] },
+  modelId: string
+): ModelCapability {
   const entry = tableForProvider(provider.baseUrl)?.find((e) => e.match.test(modelId))
-  if (entry) return entry.cap
-  const fallback = tableForModelId(modelId, provider.api)?.find((e) => e.match.test(modelId))
-  return fallback?.cap ?? {}
+  const fallback = entry ? undefined : tableForModelId(modelId, provider.api)?.find((e) => e.match.test(modelId))
+  const base = entry?.cap ?? fallback?.cap ?? {}
+  const override = provider.modelCapabilities?.[modelId]
+  if (!override) return base
+  const validTokens = (value: number | undefined, fallbackValue: number | undefined): number | undefined =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 1024 ? Math.floor(value) : fallbackValue
+  return {
+    ...base,
+    contextWindow: validTokens(override.contextWindow, base.contextWindow),
+    maxOutput: validTokens(override.maxOutput, base.maxOutput),
+    inputModalities: override.vision === undefined ? base.inputModalities : override.vision ? ['text', 'image'] : ['text'],
+    supportsTools: override.supportsTools ?? base.supportsTools
+  }
 }
 
 /** 生图模型关键词（目录未收录时的启发式兜底；视频生成模型一并归入生图列，不可作文本对话） */

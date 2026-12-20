@@ -346,6 +346,14 @@ export interface AppPaths {
 
 // ---------- 模型接入（M4） ----------
 
+/** 用户对单个文本模型的能力覆盖：只声明请求层能安全直接消费的字段，思考协议仍由目录决定 */
+export interface ModelCapabilityOverride {
+  contextWindow?: number
+  maxOutput?: number
+  vision?: boolean
+  supportsTools?: boolean
+}
+
 export interface ProviderConfig {
   id: string
   name: string
@@ -359,6 +367,8 @@ export interface ProviderConfig {
   /** 文本对话协议：OpenAI 兼容 chat/completions（缺省）或 Anthropic 兼容 messages。
    * 商汤等双协议供应商两个端点共用同一 baseUrl 与 Key；生图始终走 OpenAI images */
   api?: 'openai-chat-completions' | 'anthropic-messages'
+  /** 按文本模型 ID 保存的手动能力覆盖；优先于内置目录，不影响同供应商的其他模型 */
+  modelCapabilities?: Record<string, ModelCapabilityOverride>
   /** 已拉取的模型列表分类缓存（启动自动刷新与手动刷新共用，随 llm.json 落盘） */
   models?: ProviderModelCache
   /** 对话面板模型菜单只显示这些文本模型 id（缺省/空 = 全部显示）；仅影响菜单展示，不影响请求与设置界面 */

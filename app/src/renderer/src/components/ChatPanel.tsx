@@ -253,7 +253,13 @@ export default function ChatPanel({
   const listRef = useRef<HTMLDivElement>(null)
   const sessionCreatedRef = useRef<string | null>(null)
   // 当前文本供应商：思考开关/读图 gating/能力徽章/上下文裁剪都按它的模型目录声明走
-  const [textProvider, setTextProvider] = useState<{ name: string; baseUrl: string; textModel: string; api?: ProviderConfig['api'] } | null>(null)
+  const [textProvider, setTextProvider] = useState<{
+    name: string
+    baseUrl: string
+    textModel: string
+    api?: ProviderConfig['api']
+    modelCapabilities?: ProviderConfig['modelCapabilities']
+  } | null>(null)
   // 全量供应商（ModelSelect 分组列已填 Key 的供应商与其模型缓存；llmChanged 时刷新）
   const [llmAll, setLlmAll] = useState<{ providers: ProviderConfig[]; textProviderId: string | null } | null>(null)
   // 会话级模型覆盖（ModelSelect 按会话记忆）：null = 跟随全局默认
@@ -279,7 +285,11 @@ export default function ChatPanel({
         .then((s) => {
           setLlmAll({ providers: s.providers, textProviderId: s.textProviderId })
           const p = s.providers.find((x) => x.id === s.textProviderId) ?? s.providers[0] ?? null
-          setTextProvider(p ? { name: p.name, baseUrl: p.baseUrl, textModel: p.textModel, api: p.api } : null)
+          setTextProvider(
+            p
+              ? { name: p.name, baseUrl: p.baseUrl, textModel: p.textModel, api: p.api, modelCapabilities: p.modelCapabilities }
+              : null
+          )
         })
         .catch(() => {})
     }

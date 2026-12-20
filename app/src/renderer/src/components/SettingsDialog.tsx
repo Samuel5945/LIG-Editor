@@ -13,6 +13,7 @@ import { contextBadge, hasImageInput, modelCapability } from '@shared/modelCatal
 import { DialogShell } from '../ui/DialogShell'
 import { Button, FIELD_CLS, Segmented, Popover, PopoverLabel, MenuItem } from '../ui/primitives'
 import { Icon, type IconName } from '../ui/Icon'
+import { ModelCapabilityEditor } from './ModelCapabilityEditor'
 
 /** 模板槽位形状：供应商 id/Key 之外的全套接入参数（四家内置种子的公共形状） */
 type ProviderSeed = Omit<ProviderConfig, 'id' | 'apiKey'>
@@ -527,6 +528,12 @@ export default function SettingsDialog({ onClose, appearance, onOpenIntegration 
                       />
                     </div>
                   </div>
+
+                  <ModelCapabilityEditor
+                    key={provider.id}
+                    provider={provider}
+                    onPatch={(patch) => patchProviderById(provider.id, patch)}
+                  />
 
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <button

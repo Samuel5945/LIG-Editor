@@ -111,4 +111,10 @@ describe('openaiOutputParams · 正常对话输出预算', () => {
     expect(openaiOutputParams(provider('o3'))).toEqual({ max_completion_tokens: 100_000 })
     expect(openaiOutputParams(provider('gpt-4.1'))).toEqual({ max_tokens: 32_768 })
   })
+
+  it('目录外模型的手动输出预算优先于 16384 回退', () => {
+    const p = provider('future-model')
+    p.modelCapabilities = { 'future-model': { maxOutput: 32_768 } }
+    expect(openaiOutputParams(p)).toEqual({ max_tokens: 32_768 })
+  })
 })
