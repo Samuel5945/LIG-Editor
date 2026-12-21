@@ -224,8 +224,8 @@ const bodyLines = (body: string): string[] =>
 // 衬线点缀字体栈（公众号风眉标/页码）：只引用系统或用户已安装字体的**字体名**，仓库不内嵌任何
 // 字体文件，无 redistribution 授权问题（宋体系与 Georgia 为 Windows/macOS 系统自带）；
 // 全部缺席时回退系统 serif，不影响版式成立。
-const SERIF_FONT = '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif'
-const NUM_FONT = 'Georgia, "Times New Roman", serif'
+const SERIF_FONT = "'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif"
+const NUM_FONT = "Georgia, 'Times New Roman', serif"
 
 export interface CardHtmlOptions {
   format: CardFormat
